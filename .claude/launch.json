@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "monitor",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "-m", "monitor"],
+      "env": { "WEB_PORT": "8765" },
+      "port": 8765
+    }
+  ]
+}

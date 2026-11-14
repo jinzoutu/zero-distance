@@ -1,0 +1,14 @@
+services:
+  monitor:
+    build: .
+    container_name: monitor-x
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"                          # 资讯页面
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro   # 改配置后 docker compose restart 即可，无需重新 build
+      - ./data:/app/data                     # SQLite：去重记录 + AI 分析历史
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }

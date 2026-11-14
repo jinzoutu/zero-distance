@@ -1,0 +1,86 @@
+# monitor-x 配置。改完重启生效（docker compose restart）。
+# 密钥类（API key / token）放在 .env，不要写在这里。
+
+# 超过这个时间的条目直接忽略（旧闻没有交易价值）
+max_item_age_minutes: 60
+
+# 资讯页面：浏览器打开 http://服务器IP:8080 ，密码在 .env 的 WEB_PASSWORD
+web:
+  enabled: true
+  host: 0.0.0.0
+  port: 8080
+
+# Bot 1【消息快推】：新消息一到就原样推送，不等 AI
+raw_feed:
+  enabled: true
+  kinds: [tweet, exchange, news]   # 新闻太多嫌吵可以去掉 news，只留推特和交易所公告
+
+# Bot 2【AI 分析】：AI 打分后只推高分、去重后的消息（暂时关闭；开启需要 ANTHROPIC_API_KEY）
+analysis:
+  enabled: false
+  # 默认 Claude Opus 5.5（最准）。想省钱可以在 .env 里设 CLAUDE_MODEL=claude-haiku-5-5（便宜约 40 倍）
+  model: claude-opus-5-5
+  effort: low               # low 最快；想要更深的分析可改 medium
+  alert_min_score: 6        # ≥ 这个分数才推送到 Telegram（0-10）
+  batch_window_seconds: 2   # 攒 2 秒内的新消息一起分析（省钱）；交易所公告不等待
+  batch_max_items: 12
+  max_concurrent_calls: 3
+  # 文本里含这些词的条目直接丢弃（两个 bot 都不推，也不送 AI）
+  ignore_keywords:
+    - giveaway
+    - airdrop link
+    - 抽奖
+
+twitter:
+  enabled: true
+  interval_seconds: 30      # 每组账号多久查一次。越短越实时，也越贵（见 README 成本估算）
+  group_size: 20            # 每个查询合并多少个账号
+  exclude_replies: true     # 不看回复，只看原推/转推/引用
+  # note 会作为背景告诉 AI，帮助它判断权重
+  accounts:
+    # —— 交易所 / 官方 ——
+    - { handle: binance, note: "币安官方，上币/下架/合约公告" }
+    - { handle: cz_binance, note: "币安创始人 CZ" }
+    - { handle: heyibinance, note: "币安联合创始人何一" }
+    - { handle: coinbase, note: "Coinbase 官方" }
+    - { handle: CoinbaseMarkets, note: "Coinbase 上币路线图/上线公告" }
+    - { handle: brian_armstrong, note: "Coinbase CEO" }
+    - { handle: okx, note: "OKX 官方" }
+    - { handle: bybit_official, note: "Bybit 官方" }
+    # —— 能直接影响价格的人 / 机构 ——
+    - { handle: elonmusk, note: "马斯克，点名币种常引发暴涨（DOGE 等）" }
+    - { handle: realDonaldTrump, note: "特朗普，关税/加密政策/家族项目" }
+    - { handle: VitalikButerin, note: "以太坊创始人" }
+    - { handle: saylor, note: "Strategy(MicroStrategy) 创始人，常预告买入 BTC" }
+    - { handle: SECGov, note: "美国 SEC 官方" }
+    - { handle: federalreserve, note: "美联储官方" }
+    # —— 快讯 / 链上 / 安全 ——
+    - { handle: tier10k, note: "DB 快讯，速度快" }
+    - { handle: DeItaone, note: "Walter Bloomberg，宏观/美股快讯，速度快" }
+    - { handle: WatcherGuru, note: "加密快讯（常有二手转述）" }
+    - { handle: WuBlockchain, note: "吴说区块链，中文快讯" }
+    - { handle: lookonchain, note: "链上巨鲸异动" }
+    - { handle: EmberCN, note: "余烬，中文链上巨鲸分析" }
+    - { handle: whale_alert, note: "大额转账提醒（多为噪音，转入交易所才值得关注）" }
+    - { handle: PeckShieldAlert, note: "安全公司，黑客/漏洞警报" }
+    - { handle: zachxbt, note: "链上侦探，黑客/诈骗调查" }
+  # 可选：关键词搜索（twitterapi.io 高级搜索语法），例如捕捉上币传闻
+  searches: []
+  #  - { query: '"will list" (binance OR coinbase OR upbit) -filter:replies min_faves:50', interval_seconds: 60 }
+
+news:
+  interval_seconds: 60
+  feeds:
+    - { name: CoinDesk, url: "https://www.coindesk.com/arc/outboundfeeds/rss/" }
+    - { name: Cointelegraph, url: "https://cointelegraph.com/rss" }
+    - { name: The Block, url: "https://www.theblock.co/rss.xml" }
+    - { name: Decrypt, url: "https://decrypt.co/feed" }
+    - { name: PANews, url: "https://rss.panewslab.com/zh/tvsq/rss", note: "中文快讯" }
+    - { name: 美联储新闻稿, url: "https://www.federalreserve.gov/feeds/press_all.xml", interval_seconds: 120 }
+    - { name: SEC 新闻稿, url: "https://www.sec.gov/news/pressreleases.rss", interval_seconds: 120 }
+
+exchanges:
+  interval_seconds: 15      # 上币公告是最直接的信号，查得勤一点（免费接口）
+  binance: true             # 新币上线 + 下架
+  okx: true
+  bybit: true               # 部分地区（美国/中国大陆）IP 访问不了，服务器放新加坡/东京/香港即可
