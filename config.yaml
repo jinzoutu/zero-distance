@@ -15,12 +15,16 @@ raw_feed:
   enabled: true
   kinds: [tweet, exchange, news]   # 新闻太多嫌吵可以去掉 news，只留推特和交易所公告
 
-# Bot 2【AI 分析】：AI 打分后只推高分、去重后的消息（暂时关闭；开启需要 ANTHROPIC_API_KEY）
+# Bot 2【AI 分析】：打分后只推高分、去重后的消息（默认关闭）。
+# 开启：enabled 改成 true，并在 .env 填 XAI_API_KEY。
+# Grok 网页订阅（SuperGrok / X Premium）不含 API 额度，要在 https://console.x.ai 另外充值。
 analysis:
   enabled: false
-  # 默认 Claude Opus 5.5（最准）。想省钱可以在 .env 里设 CLAUDE_MODEL=claude-haiku-5-5（便宜约 40 倍）
-  model: claude-opus-5-5
-  effort: low               # low 最快；想要更深的分析可改 medium
+  provider: xai             # xai | claude（claude 需要 ANTHROPIC_API_KEY）
+  model: ""                 # 留空 = grok-4.20-0309-non-reasoning；也可用环境变量 XAI_MODEL 覆盖
+  kinds: [tweet, exchange, news]   # 哪些类型送去 AI；想省钱可去掉 news
+  max_calls_per_hour: 120          # 超过就跳过分析（只打日志），防止烧钱
+  effort: low               # 仅 claude：low 最快；想要更深的分析可改 medium
   alert_min_score: 6        # ≥ 这个分数才推送到 Telegram（0-10）
   batch_window_seconds: 2   # 攒 2 秒内的新消息一起分析（省钱）；交易所公告不等待
   batch_max_items: 12

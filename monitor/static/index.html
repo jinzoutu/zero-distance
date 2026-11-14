@@ -117,6 +117,47 @@ main { padding: 12px 0 60px; }
 .foot a { color: var(--muted); text-decoration: none; margin-left: auto; white-space: nowrap; }
 .foot a:hover { color: var(--text); }
 
+.ai-only {
+  display: none; align-items: center; gap: 4px; max-width: 100%;
+  font-size: 13px; color: var(--muted); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 9px; padding: 4px 8px;
+}
+.ai-only.on { display: inline-flex; }
+.ai-only label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+label.ai-bell { display: none; }
+label.ai-bell.on { display: flex; }
+.ai-only select {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 6px; padding: 1px 4px;
+}
+.ai { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); min-width: 0; max-width: 100%; }
+.ai-top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.ai-score {
+  font-size: 12px; font-weight: 700; min-width: 1.7em; text-align: center;
+  padding: 1px 6px; border-radius: 5px; flex: none; font-variant-numeric: tabular-nums;
+}
+.ai-score.hi { background: var(--danger); color: #fff; }
+.ai-score.mid { background: var(--warn); color: #1a1206; }
+.ai-score.lo { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+.ai-dir { font-size: 13px; font-weight: 650; flex: none; }
+.ai-dir.up { color: var(--accent); }
+.ai-dir.down { color: var(--danger); }
+.ai-dir.flat { color: var(--muted); }
+.ai-dup {
+  font-size: 11.5px; font-weight: 700; color: var(--muted); flex: none;
+  border: 1px solid var(--border); border-radius: 5px; padding: 0 6px;
+}
+.ai-asset {
+  font-size: 11.5px; font-weight: 650; padding: 1px 6px; border-radius: 5px; flex: none;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+}
+.ai-headline { font-size: 13.5px; min-width: 0; flex: 1 1 140px; overflow-wrap: anywhere; }
+.ai-more { margin-top: 4px; min-width: 0; max-width: 100%; }
+.ai-more summary { cursor: pointer; font-size: 13px; color: var(--muted); white-space: normal; }
+.ai-body, .ai-risk { margin: 6px 0 0; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-risk { color: var(--warn); }
+.card.is-dup { opacity: 0.72; }
+
 .more { display: block; margin: 16px auto 0; }
 .empty { text-align: center; color: var(--muted); padding: 60px 0; font-size: 14px; }
 .newpill { position: fixed; left: 50%; transform: translateX(-50%); top: 118px; z-index: 30; background: var(--accent); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; display: none; }
@@ -130,7 +171,9 @@ main { padding: 12px 0 60px; }
   .tabs { width: 100%; }
   .tab { flex: 1; padding: 5px 4px; }
   .note { display: none; }
-  .newpill { top: 150px; }
+  .newpill { top: 168px; }
+  .ai-only { flex: 1 1 100%; }
+  .ai-headline { flex-basis: 100%; }
 }
 </style>
 </head>
@@ -155,6 +198,15 @@ main { padding: 12px 0 60px; }
         <input id="q" type="search" placeholder="搜索：币种、关键词、账号…" autocomplete="off">
         <button class="clear" id="qClear" aria-label="清除">×</button>
       </div>
+      <div class="ai-only" id="aiOnlyBox">
+        <label><input type="checkbox" id="aiOnly"> 只看 AI ≥</label>
+        <select id="aiMin" aria-label="AI 最低分">
+          <option value="6">6</option>
+          <option value="7">7</option>
+          <option value="8" selected>8</option>
+        </select>
+        <span>分</span>
+      </div>
     </div>
   </div>
 </header>
@@ -167,6 +219,7 @@ main { padding: 12px 0 60px; }
     <label><input type="checkbox" id="optSound"> 声音提醒</label>
     <label><input type="checkbox" id="optExchange"> 交易所公告（上币/下架）也提醒</label>
     <label><input type="checkbox" id="optNotify"> 桌面通知</label>
+    <label class="ai-bell" id="aiBellLabel"><input type="checkbox" id="optAiBell"> AI ≥ 8 分时响铃</label>
     <p class="hint" id="notifyHint"></p>
   </section>
   <section class="panel" id="srcPanel">
@@ -192,11 +245,16 @@ main { padding: 12px 0 60px; }
   };
 
   const KIND_LABEL = { tweet: '推特', exchange: '交易所', news: '新闻' };
+  const savedMin = Number(store.get('aiMin', '8'));
   const state = {
     kind: '', q: '', oldest: null, loading: false, done: false,
     uids: new Set(), unseenAbove: 0, unreadHidden: 0,
     keywords: [], sound: store.get('sound', '1') === '1', exchangeAlert: store.get('exAlert', '1') === '1',
     notify: store.get('notify', '0') === '1', today: {},
+    aiOnly: store.get('aiOnly', '0') === '1',
+    aiMin: savedMin === 6 || savedMin === 7 || savedMin === 8 ? savedMin : 8,
+    aiBell: store.get('aiBell', '0') === '1',
+    analysisOn: false,
   };
   const baseTitle = document.title;
 
@@ -273,7 +331,85 @@ main { padding: 12px 0 60px; }
     el.dataset.ts = it.published;
     el.innerHTML = cardHTML(it);
     el._item = it;
+    if (it.ai) mountAi(el, it.ai);
+    el.hidden = !passesAi(it);
     return el;
+  }
+
+  function passesAi(it) {
+    if (!state.analysisOn || !state.aiOnly) return true;
+    if (!it || !it.ai || it.ai.score === null || it.ai.score === undefined) return false;
+    const s = Number(it.ai.score);
+    return Number.isFinite(s) && s >= state.aiMin;
+  }
+
+  function aiHTML(ai) {
+    const score = Math.max(0, Math.min(10, Number(ai.score) || 0));
+    const bucket = score >= 8 ? 'hi' : score >= 6 ? 'mid' : 'lo';
+    const dir = ai.direction || '不确定';
+    const dirCls = dir === '利多' ? 'up' : dir === '利空' ? 'down' : 'flat';
+    const assets = (ai.assets || []).map((a) => `<span class="ai-asset">${esc(a)}</span>`).join('');
+    const dup = ai.is_duplicate ? '<span class="ai-dup">重复</span>' : '';
+    const risk = ai.risk ? `<p class="ai-risk">风险：${esc(ai.risk)}</p>` : '';
+    const more = (ai.analysis || ai.risk) ? `
+      <details class="ai-more">
+        <summary>分析与风险</summary>
+        <p class="ai-body">${esc(ai.analysis || '')}</p>
+        ${risk}
+      </details>` : '';
+    return `
+      <div class="ai-top">
+        <span class="ai-score ${bucket}">${score}</span>
+        <span class="ai-dir ${dirCls}">${esc(dir)}</span>
+        ${dup}
+        <span class="ai-headline">${esc(ai.headline || '')}</span>
+        ${assets}
+      </div>
+      ${more}`;
+  }
+
+  function mountAi(el, ai) {
+    el._item.ai = ai;
+    el.classList.toggle('is-dup', !!(ai && ai.is_duplicate));
+    const old = el.querySelector('.ai');
+    if (old) old.remove();
+    if (!ai) return;
+    const box = document.createElement('div');
+    box.className = 'ai';
+    box.innerHTML = aiHTML(ai);
+    el.appendChild(box);
+  }
+
+  function findCard(uid) {
+    for (const el of document.querySelectorAll('#feed .card')) {
+      if (el.dataset.uid === uid) return el;
+    }
+    return null;
+  }
+
+  function refreshEmpty() {
+    const cards = [...document.querySelectorAll('#feed .card')];
+    const visible = cards.some((el) => !el.hidden);
+    const empty = $('#empty');
+    empty.hidden = visible;
+    empty.textContent = cards.length && !visible ? '没有达到分数的 AI 分析' : '暂无消息';
+  }
+
+  function applyAnalysis(msg) {
+    if (!msg || !msg.uid) return;
+    const el = findCard(msg.uid);
+    if (el) {
+      const wasHidden = el.hidden;
+      mountAi(el, msg.ai || null);
+      el.hidden = !passesAi(el._item);
+      if (wasHidden && !el.hidden && window.scrollY > 140 && el.getBoundingClientRect().top < 0) {
+        state.unseenAbove++;
+        showPill();
+      }
+      refreshEmpty();
+    }
+    const ai = msg.ai;
+    if (state.aiBell && ai && Number(ai.score) >= 8) beep(true, true);
   }
 
   function passesFilter(it) {
@@ -311,7 +447,7 @@ main { padding: 12px 0 60px; }
     } finally {
       state.loading = false;
       $('#more').hidden = state.done;
-      $('#empty').hidden = $('#feed').children.length > 0;
+      refreshEmpty();
     }
   }
 
@@ -333,7 +469,8 @@ main { padding: 12px 0 60px; }
     while (before && Number(before.dataset.ts) > it.published) before = before.nextElementSibling;
     const reading = window.scrollY > 140;
     feed.insertBefore(el, before);
-    $('#empty').hidden = true;
+    refreshEmpty();
+    if (el.hidden) return;
     if (reading && el.getBoundingClientRect().top < 0) {
       window.scrollBy(0, el.offsetHeight + 8);   // don't push what the user is reading
       state.unseenAbove++;
@@ -353,6 +490,7 @@ main { padding: 12px 0 60px; }
     es = new EventSource('/api/stream');
     es.onopen = () => setLive(true);
     es.onmessage = (ev) => { try { insertLive(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
+    es.addEventListener('analysis', (ev) => { try { applyAnalysis(JSON.parse(ev.data)); } catch (e) { console.error(e); } });
     es.onerror = () => {
       setLive(false);
       if (es.readyState === EventSource.CLOSED) retryTimer = setTimeout(connect, 5000);
@@ -368,8 +506,8 @@ main { padding: 12px 0 60px; }
 
   // ---------- alerts ----------
   let audioCtx;
-  function beep(urgent) {
-    if (!state.sound) return;
+  function beep(urgent, force) {
+    if (!state.sound && !force) return;
     try {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       const notes = urgent ? [880, 1175, 1568] : [988, 1319];
@@ -423,6 +561,31 @@ main { padding: 12px 0 60px; }
     }
     state.notify = optNotify.checked; store.set('notify', state.notify ? '1' : '0');
   };
+  const optAi = $('#optAiBell');
+  optAi.checked = state.aiBell;
+  optAi.onchange = () => { state.aiBell = optAi.checked; store.set('aiBell', state.aiBell ? '1' : '0'); if (state.aiBell) beep(true, true); };
+  const aiOnly = $('#aiOnly'), aiMin = $('#aiMin');
+  aiOnly.checked = state.aiOnly;
+  aiMin.value = String(state.aiMin);
+  function onAiFilterChange() {
+    state.aiOnly = aiOnly.checked;
+    state.aiMin = Number(aiMin.value);
+    store.set('aiOnly', state.aiOnly ? '1' : '0');
+    store.set('aiMin', String(state.aiMin));
+    for (const el of document.querySelectorAll('#feed .card')) el.hidden = !passesAi(el._item);
+    refreshEmpty();
+  }
+  aiOnly.onchange = onAiFilterChange;
+  aiMin.onchange = onAiFilterChange;
+  function setAnalysisUi(on) {
+    const was = state.analysisOn;
+    state.analysisOn = !!on;
+    $('#aiOnlyBox').classList.toggle('on', state.analysisOn);
+    $('#aiBellLabel').classList.toggle('on', state.analysisOn);
+    if (was === state.analysisOn) return;
+    for (const el of document.querySelectorAll('#feed .card')) el.hidden = !passesAi(el._item);
+    refreshEmpty();
+  }
   function togglePanel(btn, panel) {
     const open = !$(panel).classList.contains('open');
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('open'));
@@ -467,6 +630,7 @@ main { padding: 12px 0 60px; }
       const s = await (await fetch('/api/status')).json();
       state.today = s.today || {};
       renderCounts();
+      setAnalysisUi(!!s.analysis);
       let ok = 0;
       const html = s.sources.map((x) => {
         const good = x.last_ok && !x.error;
