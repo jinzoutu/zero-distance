@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .analysis_common import public_ai
 from .models import Item
 from .sources.base import Source
 from .store import Store
@@ -31,11 +32,20 @@ class WebServer:
         self.started = time.time()
 
     # -- live push --------------------------------------------------------------
-    def broadcast(self, item: Item) -> None:
-        data = json.dumps(item.to_dict(), ensure_ascii=False)
+    def _fanout(self, frame: str) -> None:
         for q in list(self.clients):
             if q.qsize() < 1000:  # a stuck client must not grow memory forever
-                q.put_nowait(data)
+                q.put_nowait(frame)
+
+    def broadcast(self, item: Item) -> None:
+        """Unnamed SSE message. Browsers deliver it to EventSource.onmessage."""
+        data = json.dumps(item.to_dict(), ensure_ascii=False)
+        self._fanout(f"data: {data}\n\n")
+
+    def broadcast_analysis(self, uid: str, result: dict) -> None:
+        """Named SSE event so the page can patch one card without a new item."""
+        payload = json.dumps({"uid": uid, "ai": public_ai(result)}, ensure_ascii=False)
+        self._fanout(f"event: analysis\ndata: {payload}\n\n")
 
     # -- http ---------------------------------------------------------------------
     @web.middleware
@@ -98,8 +108,8 @@ class WebServer:
             await resp.write(b"retry: 3000\n\n")
             while True:
                 try:
-                    data = await asyncio.wait_for(q.get(), 15)
-                    await resp.write(f"data: {data}\n\n".encode())
+                    frame = await asyncio.wait_for(q.get(), 15)
+                    await resp.write(frame.encode())
                 except asyncio.TimeoutError:
                     await resp.write(b": ping\n\n")  # keeps proxies / mobile networks from dropping it
         except (ConnectionResetError, asyncio.CancelledError):

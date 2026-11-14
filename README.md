@@ -4,14 +4,14 @@
 
 - **资讯页面**（网页）：所有消息按时间实时滚动，可以按类型筛选、搜索，关键词命中会高亮 + 声音提醒。手机电脑都能看。
 - **Bot 1【消息快推】**（Telegram，可选）：新消息一到就原样推给你。
-- **Bot 2【AI 分析】**（Telegram，**暂时关闭**）：Claude 给每条消息打「交易价值分」，只推高分、去重后的。
+- **Bot 2【AI 分析】**（Telegram，**默认关闭**）：Grok 给每条消息打「交易价值分」，页面上补一枚徽章，只把高分、去重后的推到 Telegram。也可以改回 Claude。
 
 适合「有消息才下单」的事件驱动交易。
 
 ```
 推特 (twitterapi.io) ─┐              ┌─► 资讯页面（实时推送到浏览器）
 新闻 RSS ─────────────┼─► 去重/存库 ─┼─► Bot 1 消息快推（Telegram，立刻，原文）
-交易所上币/下架公告 ──┘              └─► Claude 打分 ─► ≥阈值 ─► Bot 2 AI 分析（暂时关闭）
+交易所上币/下架公告 ──┘              └─► Grok 打分 ─► 页面徽章 + ≥阈值 ─► Bot 2（默认关闭）
 ```
 
 ## 资讯页面
@@ -59,14 +59,58 @@ Binance 宣布上线 XXX 现货交易
 
 账号、关键词搜索、RSS 都在 `config.yaml` 里增删，账号后面的 `note` 会告诉 AI 这个号的分量。
 
-## AI 分析做什么（暂时关闭）
+## AI 分析（默认关闭，用 Grok）
 
-开启方法：`config.yaml` 里 `analysis.enabled: true`，`.env` 填 `ANTHROPIC_API_KEY`，然后重启。
+默认提供方是 xAI 的 Grok。Claude 的实现还在：把 `analysis.provider` 改成 `claude` 并填写 `ANTHROPIC_API_KEY` 就能切回去。
 
-每条消息输出：分数 0-10、利多/利空、类别（上币/黑客/监管/宏观…）、影响的币种、时效（分钟/小时/天）、一句话标题、影响逻辑、风险点（是否传闻、是否已 price in）。
-它还会对照最近 6 小时已推送的事件判断「是不是同一件事」，避免 5 家媒体报同一条新闻时刷屏。
+AI 不挡消息快推。新消息先入库、先上资讯页面、先推 Bot 1，打分在后面异步进行。同一张卡片会在几秒后补上分数徽章；分数 ≥ `alert_min_score` 且不是重复事件的，再推到 Bot 2。
+
+每条消息给出：分数 0-10、利多/利空、类别（上币/黑客/监管/宏观…）、影响的币种、时效（分钟/小时/天）、一句话标题、影响逻辑、风险点（是否传闻、是否已 price in）。它还会对照最近 6 小时已推送的事件判断「是不是同一件事」，避免 5 家媒体报同一条新闻时刷屏。
+
+### 怎么拿 xAI 的 key
+
+1. 打开 https://console.x.ai ，创建一个 API key。
+2. **Grok 的网页订阅（SuperGrok / X Premium）不包含 API 额度**，要在 console.x.ai 里另外充值，API 才会通。
+3. 把 key 写进 `.env` 的 `XAI_API_KEY`。不要写进 `config.yaml`，也不要提交 `.env`。
+4. `config.yaml` 里把 `analysis.enabled` 改成 `true`，然后重启。
+
+没填 key 时只打一条警告，资讯页面和 Bot 1 照常运行。启动日志和 Bot 2 的上线消息会写明提供方和模型名。
+
+### 用的哪个模型
+
+默认 `grok-4.20-0309-non-reasoning`（2026-11-14 查的 [模型与价格](https://docs.x.ai/developers/models)）。
+
+公开文本模型里，它和 `grok-4.3` 同为最低档：提示词不到 20 万 token 时，输入 **$1.25** / 百万 token，缓存输入 **$0.20**，输出 **$2.50**。超过 20 万 token 后整次请求按两倍计；我们一批只有几条消息，用不到这个档。它是非推理型号，官方说明强调速度，并且支持[结构化输出](https://docs.x.ai/developers/model-capabilities/text/structured-outputs)（`response_format.type = json_schema`）。当前模型若拒绝这种格式，程序会自动改用 JSON object 再请求一次。
+
+没选 `grok-build-0.1`（略便宜，但是编程模型），也没选 `grok-4.7`（更强，输入 $2、输出 $6，而且默认会推理，更慢也更贵）。
+
+想换型号：`.env` 里设 `XAI_MODEL`（优先于配置文件），或者把 `analysis.model` 写成模型名。留空就用上面的默认值。Claude 用 `CLAUDE_MODEL`，例如 `claude-haiku-5-5`。
+
+### 大概费用
+
+按默认批处理（大约 2 秒攒一批，每批最多 12 条），每天几百条消息时，花费大约是 **每天 $1 上下、每月 $20–40**。这是按短上下文单价做的粗算，实际以 console.x.ai 的账单为准。
+
+`analysis.max_calls_per_hour` 默认 120。超过就跳过这一批（只打日志，每 10 分钟最多警告一次），避免配置错误时把额度打光。想少花钱还可以把 `analysis.kinds` 里的 `news` 去掉，新闻多半是二手转述。
+
+切回 Claude 时，按以前的粗算（每天约 700 条）：Opus 5.5 大约每月 $100–200，Sonnet 5.5 大约一半，Haiku 5.5 大约 $5。
+
+### 页面上怎么看
+
+- 分数徽章：8 分及以上红色，6–7 分橙色，5 分及以下灰色。旁边是方向（利多绿、利空红、中性或不确定灰）、一句话标题和币种。
+- 点「分析与风险」看分析正文和风险点。同一事件会标「重复」，整张卡片变淡。
+- 筛选栏可以「只看 AI ≥ 6/7/8 分」。没分析过的和分数不够的会隐藏。选择记在这台设备的浏览器里。
+- 🔔 提醒里可以打开「AI ≥ 8 分时响铃」。
+- 刷新之后，已经分析过的条目仍然带徽章（存在 SQLite 里，不是只靠当时的推送）。
 
 AI 只做信息分析，不替你下单，也不构成投资建议。
+
+不需要真 key 时，可以看徽章长什么样：
+
+```bash
+uv run python scripts/fake_ai_demo.py
+# 打开 http://127.0.0.1:8765
+# 新消息先出现，大约 1–3 秒后同一张卡片上出现分数徽章。Ctrl+C 停止。
+```
 
 ## 部署到云服务器
 
@@ -74,7 +118,7 @@ AI 只做信息分析，不替你下单，也不构成投资建议。
 
 ### 1. 准备 key
 
-1. **Claude**（AI 分析暂时关闭，可以先不弄）：https://console.anthropic.com/ → API Keys
+1. **xAI**（AI 分析默认关闭，可以先不弄）：https://console.x.ai → API Keys，并单独充值。网页订阅不含 API 额度。要改回 Claude 再去 https://console.anthropic.com/ 拿 `ANTHROPIC_API_KEY`。
 2. **twitterapi.io**：https://twitterapi.io 注册 → dashboard 拿 API key，充值（新号送约 $1 试用）
 3. **Telegram 机器人**（可选；不需要 Telegram 推送就跳过，只看网页）：
    - 找 [@BotFather](https://t.me/BotFather) 发两次 `/newbot`，建两个机器人（比如「快推」和「AI」），拿到两个 token
@@ -126,6 +170,7 @@ uv sync
 cp .env.example .env   # 填 key；不填 Telegram 就只有网页
 uv run python -m monitor
 # 打开 http://localhost:8080 （8080 被占用就用 WEB_PORT=8765 uv run python -m monitor）
+uv run pytest          # 不需要 API key
 ```
 
 ## 成本估算（粗略，取决于消息量）
@@ -133,19 +178,21 @@ uv run python -m monitor
 | 项目 | 默认配置下大约 | 怎么调 |
 |---|---|---|
 | twitterapi.io | 约 $27/月（2 组账号 × 每 30 秒一次；每次请求最少 $0.00015，推文 $0.15/千条） | 调大 `twitter.interval_seconds` 或 `group_size` |
-| Claude（AI 分析关闭时为 $0） | 开启后 Opus 5.5 约 $100–200/月（每天约 700 条消息） | `.env` 里设 `CLAUDE_MODEL` |
-| Claude Sonnet 5.5 | 约为 Opus 的一半 | `CLAUDE_MODEL=claude-sonnet-5-5` |
-| Claude Haiku 5.5 | 约 $5/月 | `CLAUDE_MODEL=claude-haiku-5-5` |
+| Grok（AI 分析关闭时为 $0） | 开启后大约 $20–40/月（默认 `grok-4.20-0309-non-reasoning`，每天几百条、有批处理） | `analysis.kinds` 去掉 `news`，或调低 `max_calls_per_hour` |
+| Claude（可选，`provider: claude`） | Opus 5.5 约 $100–200/月；Haiku 5.5 约 $5/月 | `CLAUDE_MODEL` |
 | VPS | $5–10/月 | |
 
-建议先用 Opus 跑几天看打分质量，在 Anthropic Console 里看实际花费，再决定要不要换便宜的模型。其他省钱办法：`ignore_keywords` 过滤垃圾内容、`max_item_age_minutes` 调小、删掉噪音多的账号或新闻源。
+建议先用默认的 Grok 跑几天，在 xAI Console 里看实际花费，再决定要不要换型号。其他省钱办法：`ignore_keywords` 过滤垃圾内容、`max_item_age_minutes` 调小、删掉噪音多的账号或新闻源。
 
 ## 调参
 
 - `raw_feed.kinds`：Bot 1 推哪些类型。新闻每天几百条，嫌吵可以只留 `[tweet, exchange]`。
 - 推得快不快主要看轮询间隔：推特 `twitter.interval_seconds`（默认 30 秒，调到 15 秒成本翻倍）、交易所 `exchanges.interval_seconds`（默认 15 秒，免费）。
-- `analysis.alert_min_score`：默认 6。推送太多就调到 7，怕漏就调到 5。
-- `analysis.effort`：`low` 最快（几秒出结果）；`medium` 分析更深但更慢更贵。
+- `analysis.alert_min_score`：默认 6。推送太多就调到 7，怕漏就调到 5。页面上「只看 AI ≥ N 分」是另一套，只影响你这台浏览器。
+- `analysis.provider`：`xai`（默认）或 `claude`。
+- `analysis.kinds`：哪些类型送去打分。新闻太多就写成 `[tweet, exchange]`。
+- `analysis.max_calls_per_hour`：默认 120。超出的批次直接跳过。
+- `analysis.effort`：只对 Claude 生效。`low` 最快；`medium` 分析更深但更慢更贵。
 - `twitter.searches`：用 twitterapi.io 高级搜索语法加关键词监控，例如 `'"will list" (binance OR upbit) min_faves:50'`。
 - `twitter.exclude_replies`：默认不看回复。CZ、马斯克有时在回复里放消息，想要可以改成 `false`（量会变大）。
 
@@ -155,7 +202,9 @@ uv run python -m monitor
 monitor/
   __main__.py       入口：启动所有数据源 + 分析流水线
   sources/          twitter.py / rss.py / exchanges.py，每个源独立轮询，出错自动退避重试
-  analyzer.py       Claude 提示词 + 结构化 JSON 输出
+  analysis_common.py  Claude / Grok 共用的评分规则和 JSON 结构
+  analyzer.py       Claude 分析器（provider: claude）
+  analyzer_xai.py   xAI / Grok 分析器（默认）
   market.py         OKX 现货价格快照
   notifier.py       Telegram 推送格式
   store.py          SQLite 去重 + 消息历史 + 分析记录

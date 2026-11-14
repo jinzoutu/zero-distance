@@ -5,12 +5,15 @@ import argparse
 import asyncio
 import logging
 import os
+import time
+from collections import deque
 from pathlib import Path
 
 import httpx
 import yaml
 
 from .analyzer import Analyzer
+from .analyzer_xai import DEFAULT_MODEL, XaiAnalyzer
 from .market import Market
 from .models import Item
 from .notifier import Telegram, format_alert, format_raw
@@ -75,6 +78,12 @@ class Pipeline:
         self.batch_window = float(a.get("batch_window_seconds", 2))
         self.batch_max = int(a.get("batch_max_items", 12))
         self.ignore = [k.lower() for k in a.get("ignore_keywords") or []]
+        kinds = a.get("kinds")
+        self.ai_kinds = set(kinds) if kinds is not None else {"tweet", "exchange", "news"}
+        raw_limit = a.get("max_calls_per_hour", 120)
+        self.max_calls_per_hour = 120 if raw_limit is None else int(raw_limit)
+        self._call_times: deque[float] = deque()
+        self._budget_warn_at = 0.0
         self.store, self.analyzer, self.market = store, analyzer, market
         self.raw_tg, self.ai_tg = raw_tg, ai_tg
         self.sem = asyncio.Semaphore(int(a.get("max_concurrent_calls", 3)))
@@ -99,7 +108,23 @@ class Pipeline:
                 break
         return batch
 
+    def _allow_call(self) -> bool:
+        """Sliding one-hour cap. Over the limit we skip the batch and warn at most every 10 minutes."""
+        now = time.monotonic()
+        cutoff = now - 3600
+        while self._call_times and self._call_times[0] <= cutoff:
+            self._call_times.popleft()
+        if len(self._call_times) >= self.max_calls_per_hour:
+            if now - self._budget_warn_at >= 600:
+                log.warning("AI 每小时调用已达上限 %d，跳过本批分析", self.max_calls_per_hour)
+                self._budget_warn_at = now
+            return False
+        self._call_times.append(now)
+        return True
+
     async def _process(self, batch: list[Item]) -> None:
+        if not self._allow_call():
+            return
         async with self.sem:
             try:
                 results = await self.analyzer.analyze(batch, self.store.recent_alert_headlines())
@@ -115,6 +140,8 @@ class Pipeline:
                 prices = await self.market.snapshot(r.get("assets", []))
                 self.ai_tg.push(format_alert(it, r, prices))
             self.store.log_analysis(it.uid, it.source, it.text, it.url, r["score"], alert, r)
+            if self.web:
+                self.web.broadcast_analysis(it.uid, r)
 
     async def dispatch(self, inbox: asyncio.Queue[Item], ai_queue: asyncio.Queue[Item]) -> None:
         """Every new item: push to the raw-feed bot immediately, then hand it to the AI."""
@@ -129,7 +156,7 @@ class Pipeline:
                 self.web.broadcast(it)
             if self.raw_enabled and it.kind in self.raw_kinds:
                 self.raw_tg.push(format_raw(it))
-            if self.analyzer:
+            if self.analyzer and it.kind in self.ai_kinds:
                 ai_queue.put_nowait(it)
 
     async def run(self, queue: asyncio.Queue[Item]) -> None:
@@ -139,6 +166,32 @@ class Pipeline:
                 t = asyncio.create_task(self._process(batch))
                 self._tasks.add(t)
                 t.add_done_callback(self._tasks.discard)
+
+
+def build_analyzer(acfg: dict, http: httpx.AsyncClient | None) -> Analyzer | XaiAnalyzer | None:
+    """None when analysis is off or the selected provider has no API key."""
+    if not acfg.get("enabled", False):
+        return None
+    provider = str(acfg.get("provider") or "xai").strip().lower()
+    configured = str(acfg.get("model") or "").strip()
+    if provider == "claude":
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            log.warning("analysis.enabled=true 但没有 ANTHROPIC_API_KEY，AI 分析不启动")
+            return None
+        model = (os.environ.get("CLAUDE_MODEL") or "").strip() or configured or "claude-opus-5-5"
+        if model.startswith("grok"):
+            model = (os.environ.get("CLAUDE_MODEL") or "").strip() or "claude-opus-5-5"
+        return Analyzer(model, acfg.get("effort", "low"))
+    if provider != "xai":
+        log.warning("未知的 analysis.provider=%s，AI 分析不启动", provider)
+        return None
+    if not os.environ.get("XAI_API_KEY"):
+        log.warning("analysis.enabled=true 但没有 XAI_API_KEY，AI 分析不启动")
+        return None
+    model = (os.environ.get("XAI_MODEL") or "").strip() or configured or DEFAULT_MODEL
+    if model.startswith("claude"):
+        model = (os.environ.get("XAI_MODEL") or "").strip() or DEFAULT_MODEL
+    return XaiAnalyzer(model, client=http)
 
 
 async def housekeeping(store: Store) -> None:
@@ -169,13 +222,7 @@ async def main_async(args: argparse.Namespace) -> None:
             return
 
         acfg = cfg.get("analysis") or {}
-        analyzer = None
-        if acfg.get("enabled", False):
-            if os.environ.get("ANTHROPIC_API_KEY"):
-                model = os.environ.get("CLAUDE_MODEL") or acfg.get("model", "claude-opus-5-5")
-                analyzer = Analyzer(model, acfg.get("effort", "low"))
-            else:
-                log.warning("analysis.enabled=true 但没有 ANTHROPIC_API_KEY，AI 分析不启动")
+        analyzer = build_analyzer(acfg, http)
 
         sources = build_sources(cfg, http, store)
         wcfg = cfg.get("web") or {}
@@ -187,7 +234,7 @@ async def main_async(args: argparse.Namespace) -> None:
         max_age = float(cfg.get("max_item_age_minutes", 120)) * 60
 
         log.info("starting %d sources: %s", len(sources), ", ".join(s.name for s in sources))
-        log.info("AI 分析: %s", f"开启 ({analyzer.model})" if analyzer else "关闭")
+        log.info("AI 分析: %s", f"开启（{analyzer.provider} / {analyzer.model}）" if analyzer else "关闭")
         if not raw_tg.enabled:
             log.info("Telegram【消息快推】bot 未配置，不推送")
         if webserver:
@@ -196,7 +243,9 @@ async def main_async(args: argparse.Namespace) -> None:
                 log.warning("没有设置 WEB_PASSWORD，任何人知道地址都能打开资讯页面")
         await raw_tg.send(f"🟢 monitor-x 已启动（消息快推）\n数据源: {len(sources)} 个，新消息到达即推送")
         if analyzer:
-            await ai_tg.send(f"🟢 monitor-x 已启动（AI 分析）\n模型: {analyzer.model}\n推送阈值: ≥{pipeline.min_score} 分")
+            await ai_tg.send(
+                f"🟢 monitor-x 已启动（AI 分析）\n提供方: {analyzer.provider}\n模型: {analyzer.model}\n推送阈值: ≥{pipeline.min_score} 分"
+            )
 
         inbox: asyncio.Queue[Item] = asyncio.Queue()
         ai_queue: asyncio.Queue[Item] = asyncio.Queue()

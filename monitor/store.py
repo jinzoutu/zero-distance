@@ -5,6 +5,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from .analysis_common import public_ai
 from .models import Item
 
 
@@ -94,26 +95,43 @@ class Store:
 
     def query_items(self, kinds: list[str] | None = None, q: str = "", before: float | None = None,
                     limit: int = 50) -> list[dict]:
-        sql = "SELECT uid, kind, source, author, text, url, published, fetched, extra FROM items WHERE 1=1"
+        sql = (
+            "SELECT i.uid, i.kind, i.source, i.author, i.text, i.url, i.published, i.fetched, i.extra, a.result "
+            "FROM items i LEFT JOIN analyses a ON a.uid = i.uid WHERE 1=1"
+        )
         args: list = []
         if kinds:
-            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
+            sql += f" AND i.kind IN ({','.join('?' * len(kinds))})"
             args += kinds
         if q:
-            sql += " AND (text LIKE ? OR source LIKE ? OR author LIKE ?)"
+            sql += " AND (i.text LIKE ? OR i.source LIKE ? OR i.author LIKE ?)"
             args += [f"%{q}%"] * 3
         if before:
-            sql += " AND published < ?"
+            sql += " AND i.published < ?"
             args.append(before)
-        sql += " ORDER BY published DESC LIMIT ?"
+        sql += " ORDER BY i.published DESC LIMIT ?"
         args.append(limit)
         rows = self.db.execute(sql, args).fetchall()
-        return [
-            {"uid": r[0], "kind": r[1], "source": r[2], "author": r[3], "text": r[4], "url": r[5],
-             "published": r[6], "fetched": r[7], **json.loads(r[8] or "{}")}
-            for r in rows
-        ]
+        out = []
+        for r in rows:
+            item = {
+                "uid": r[0], "kind": r[1], "source": r[2], "author": r[3], "text": r[4], "url": r[5],
+                "published": r[6], "fetched": r[7], **json.loads(r[8] or "{}"),
+            }
+            item["ai"] = _stored_ai(r[9])
+            out.append(item)
+        return out
 
     def count_items_since(self, ts: float) -> dict[str, int]:
         rows = self.db.execute("SELECT kind, COUNT(*) FROM items WHERE published >= ? GROUP BY kind", (ts,)).fetchall()
         return {k: n for k, n in rows}
+
+
+def _stored_ai(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return public_ai(data)
