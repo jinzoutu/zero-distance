@@ -220,6 +220,15 @@ def test_query_items_left_joins_ai(tmp_path):
     assert "index" not in ai
 
 
+async def test_status_says_analysis_is_off_unless_started(tmp_path):
+    off = WebServer(Store(tmp_path / "off.db"), [], "127.0.0.1", 9, None)
+    on = WebServer(Store(tmp_path / "on.db"), [], "127.0.0.1", 9, None, analysis=True)
+    off_body = json.loads((await off.status(None)).body)
+    on_body = json.loads((await on.status(None)).body)
+    assert off_body["analysis"] is False
+    assert on_body["analysis"] is True
+
+
 def test_sse_keeps_plain_data_and_names_analysis(tmp_path):
     web = WebServer(Store(tmp_path / "web.db"), [], "127.0.0.1", 9, None)
     q: asyncio.Queue[str] = asyncio.Queue()

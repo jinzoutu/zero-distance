@@ -22,12 +22,13 @@ STATIC = Path(__file__).parent / "static"
 
 
 class WebServer:
-    def __init__(self, store: Store, sources: list[Source], host: str, port: int, password: str | None):
+    def __init__(self, store: Store, sources: list[Source], host: str, port: int, password: str | None, *, analysis: bool = False):
         self.store = store
         self.sources = sources
         self.host = host
         self.port = port
         self.password = password or ""
+        self.analysis = bool(analysis)
         self.clients: set[asyncio.Queue[str]] = set()
         self.started = time.time()
 
@@ -82,6 +83,7 @@ class WebServer:
             {
                 "now": time.time(),
                 "started": self.started,
+                "analysis": self.analysis,
                 "today": self.store.count_items_since(midnight),
                 "sources": [
                     {

@@ -118,11 +118,14 @@ main { padding: 12px 0 60px; }
 .foot a:hover { color: var(--text); }
 
 .ai-only {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  display: none; align-items: center; gap: 4px; max-width: 100%;
   font-size: 13px; color: var(--muted); background: var(--surface);
   border: 1px solid var(--border); border-radius: 9px; padding: 4px 8px;
 }
+.ai-only.on { display: inline-flex; }
 .ai-only label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+label.ai-bell { display: none; }
+label.ai-bell.on { display: flex; }
 .ai-only select {
   font: inherit; font-size: 13px; color: var(--text); background: var(--surface-2);
   border: 1px solid var(--border); border-radius: 6px; padding: 1px 4px;
@@ -195,7 +198,7 @@ main { padding: 12px 0 60px; }
         <input id="q" type="search" placeholder="搜索：币种、关键词、账号…" autocomplete="off">
         <button class="clear" id="qClear" aria-label="清除">×</button>
       </div>
-      <div class="ai-only">
+      <div class="ai-only" id="aiOnlyBox">
         <label><input type="checkbox" id="aiOnly"> 只看 AI ≥</label>
         <select id="aiMin" aria-label="AI 最低分">
           <option value="6">6</option>
@@ -216,7 +219,7 @@ main { padding: 12px 0 60px; }
     <label><input type="checkbox" id="optSound"> 声音提醒</label>
     <label><input type="checkbox" id="optExchange"> 交易所公告（上币/下架）也提醒</label>
     <label><input type="checkbox" id="optNotify"> 桌面通知</label>
-    <label><input type="checkbox" id="optAiBell"> AI ≥ 8 分时响铃</label>
+    <label class="ai-bell" id="aiBellLabel"><input type="checkbox" id="optAiBell"> AI ≥ 8 分时响铃</label>
     <p class="hint" id="notifyHint"></p>
   </section>
   <section class="panel" id="srcPanel">
@@ -251,6 +254,7 @@ main { padding: 12px 0 60px; }
     aiOnly: store.get('aiOnly', '0') === '1',
     aiMin: savedMin === 6 || savedMin === 7 || savedMin === 8 ? savedMin : 8,
     aiBell: store.get('aiBell', '0') === '1',
+    analysisOn: false,
   };
   const baseTitle = document.title;
 
@@ -333,7 +337,7 @@ main { padding: 12px 0 60px; }
   }
 
   function passesAi(it) {
-    if (!state.aiOnly) return true;
+    if (!state.analysisOn || !state.aiOnly) return true;
     if (!it || !it.ai || it.ai.score === null || it.ai.score === undefined) return false;
     const s = Number(it.ai.score);
     return Number.isFinite(s) && s >= state.aiMin;
@@ -573,6 +577,15 @@ main { padding: 12px 0 60px; }
   }
   aiOnly.onchange = onAiFilterChange;
   aiMin.onchange = onAiFilterChange;
+  function setAnalysisUi(on) {
+    const was = state.analysisOn;
+    state.analysisOn = !!on;
+    $('#aiOnlyBox').classList.toggle('on', state.analysisOn);
+    $('#aiBellLabel').classList.toggle('on', state.analysisOn);
+    if (was === state.analysisOn) return;
+    for (const el of document.querySelectorAll('#feed .card')) el.hidden = !passesAi(el._item);
+    refreshEmpty();
+  }
   function togglePanel(btn, panel) {
     const open = !$(panel).classList.contains('open');
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('open'));
@@ -617,6 +630,7 @@ main { padding: 12px 0 60px; }
       const s = await (await fetch('/api/status')).json();
       state.today = s.today || {};
       renderCounts();
+      setAnalysisUi(!!s.analysis);
       let ok = 0;
       const html = s.sources.map((x) => {
         const good = x.last_ok && !x.error;
