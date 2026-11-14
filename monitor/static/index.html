@@ -14,6 +14,7 @@
   --kw-bg: #fef3c7; --kw-border: #f59e0b; --mark: #fde68a;
   --flash: rgba(34,197,94,.14);
   --shadow: 0 1px 2px rgba(16,24,40,.05);
+  --shadow-hover: 0 10px 28px rgba(16,24,40,.08);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -23,7 +24,8 @@
     --tweet: #38bdf8; --exchange: #fbbf24; --news: #a78bfa;
     --kw-bg: #2a2310; --kw-border: #d4a017; --mark: #5c4a12;
     --flash: rgba(34,197,94,.12);
-    --shadow: none;
+    --shadow: 0 1px 0 rgba(255,255,255,.04);
+    --shadow-hover: 0 12px 32px rgba(0,0,0,.4);
   }
 }
 :root[data-theme="dark"] {
@@ -33,7 +35,8 @@
   --tweet: #38bdf8; --exchange: #fbbf24; --news: #a78bfa;
   --kw-bg: #2a2310; --kw-border: #d4a017; --mark: #5c4a12;
   --flash: rgba(34,197,94,.12);
-  --shadow: none;
+  --shadow: 0 1px 0 rgba(255,255,255,.04);
+  --shadow-hover: 0 12px 32px rgba(0,0,0,.4);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -43,7 +46,7 @@ body {
 }
 a { color: inherit; }
 button { font: inherit; color: inherit; }
-.wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+.wrap { width: 100%; margin: 0 auto; padding: 0 clamp(16px, 2.2vw, 32px); }
 
 /* header */
 header { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
@@ -86,16 +89,32 @@ header { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, v
 .src-err { font-size: 12px; color: var(--danger); grid-column: 1 / -1; margin: -2px 0 2px 15px; word-break: break-all; }
 
 /* feed */
-main { padding: 12px 0 60px; }
-.feed { display: flex; flex-direction: column; gap: 8px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px 10px; box-shadow: var(--shadow); border-left: 3px solid var(--border); }
+main { padding: 16px 0 72px; }
+.feed {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.card {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px 12px;
+  box-shadow: var(--shadow);
+  border-left: 3px solid var(--border);
+  transition: box-shadow .16s ease, transform .16s ease;
+}
+.card:hover { box-shadow: var(--shadow-hover); transform: translateY(-1px); }
 .card.k-tweet { border-left-color: var(--tweet); }
 .card.k-exchange { border-left-color: var(--exchange); }
 .card.k-news { border-left-color: var(--news); }
 .card.kw { background: var(--kw-bg); border-color: var(--kw-border); border-left-color: var(--kw-border); }
 .card.new { animation: flash 2.5s ease-out; }
 @keyframes flash { from { background: var(--flash); } }
-.head { display: flex; align-items: baseline; gap: 7px; min-width: 0; font-size: 13.5px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 13px; }
+.src-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 8px; }
 .kind { font-size: 11.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; white-space: nowrap; flex: none; }
 .kind.tweet { color: var(--tweet); background: color-mix(in srgb, var(--tweet) 13%, transparent); }
 .kind.exchange { color: var(--exchange); background: color-mix(in srgb, var(--exchange) 15%, transparent); }
@@ -105,10 +124,10 @@ main { padding: 12px 0 60px; }
 .tag.delist { background: var(--danger); }
 .tag.perp { background: var(--warn); }
 .src-name { font-weight: 650; white-space: nowrap; }
-.note { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.note { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .time { margin-left: auto; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
 .time.fresh { color: var(--accent); font-weight: 600; }
-.text { margin: 5px 0 0; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
+.text { margin: 8px 0 0; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; font-size: 14.5px; }
 .text a { color: var(--tweet); text-decoration: none; }
 .text a:hover { text-decoration: underline; }
 .text .cash { color: var(--exchange); font-weight: 600; }
@@ -312,9 +331,11 @@ main { padding: 12px 0 60px; }
       <div class="head">
         <span class="kind ${esc(it.kind)}">${KIND_LABEL[it.kind] || esc(it.kind)}</span>
         ${exchangeTag(it)}
+        <span class="time${Date.now() / 1000 - it.published < 300 ? ' fresh' : ''}" data-ts="${it.published}" title="${esc(clock(it.published))}">${ago(it.published)}</span>
+      </div>
+      <div class="src-line">
         <span class="src-name">${esc(it.source)}</span>
         ${it.note ? `<span class="note">${esc(it.note)}</span>` : ''}
-        <span class="time${Date.now() / 1000 - it.published < 300 ? ' fresh' : ''}" data-ts="${it.published}" title="${esc(clock(it.published))}">${ago(it.published)}</span>
       </div>
       <div class="text">${renderText(it.text)}</div>
       ${stats || link ? `<div class="foot">${stats}${link}</div>` : ''}`;
