@@ -19,6 +19,13 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 
+# A client at this depth is behind the store. Drop the socket instead of
+# skipping frames while the page still says it is live. The missed uid is
+# already in SQLite and comes back through /api/items. Store.prune still
+# deletes rows fetched more than 14 days ago; this limit does not change that.
+MAX_CLIENT_QUEUE = 1000
+_OVERFLOW = object()
+
 
 class WebServer:
     def __init__(self, store: Store, sources: list[Source], host: str, port: int, password: str | None):
@@ -27,15 +34,28 @@ class WebServer:
         self.host = host
         self.port = port
         self.password = password or ""
-        self.clients: set[asyncio.Queue[str]] = set()
+        self.analysis = False
+        self.clients: set[asyncio.Queue[object]] = set()
         self.started = time.time()
 
     # -- live push --------------------------------------------------------------
     def broadcast(self, item: Item) -> None:
         data = json.dumps(item.to_dict(), ensure_ascii=False)
         for q in list(self.clients):
-            if q.qsize() < 1000:  # a stuck client must not grow memory forever
+            if q.qsize() >= MAX_CLIENT_QUEUE:
+                self._drop_overflow(q)
+            else:
                 q.put_nowait(data)
+
+    def _drop_overflow(self, q: asyncio.Queue[object]) -> None:
+        """Remove a stuck client and wake its stream so the socket closes."""
+        self.clients.discard(q)
+        while True:
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        q.put_nowait(_OVERFLOW)
 
     # -- http ---------------------------------------------------------------------
     @web.middleware
@@ -64,15 +84,29 @@ class WebServer:
         before = request.query.get("before")
         limit = min(int(request.query.get("limit", 50)), 200)
         rows = self.store.query_items(kinds or None, q, float(before) if before else None, limit)
-        return web.json_response(rows, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        # Same connection, no await between the two reads: the badge and the
+        # rows are one SQLite snapshot, not the 30s /api/status poll.
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        today = self.store.count_items_since(midnight)
+        return web.json_response({"items": rows, "today": today}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
     async def status(self, request: web.Request) -> web.Response:
         midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        yesterday = midnight - 86400
+        today = self.store.count_items_since(midnight)
+        since_yday = self.store.count_items_since(yesterday)
+        yday_only = {k: max(0, (since_yday.get(k) or 0) - (today.get(k) or 0)) for k in set(since_yday) | set(today)}
+        ai_today = self.store.count_ai_since(midnight, 6)
+        ai_since_yday = self.store.count_ai_since(yesterday, 6)
         return web.json_response(
             {
                 "now": time.time(),
                 "started": self.started,
-                "today": self.store.count_items_since(midnight),
+                "analysis": self.analysis,
+                "today": today,
+                "yesterday": yday_only,
+                "ai_high_today": ai_today,
+                "ai_high_yesterday": max(0, ai_since_yday - ai_today),
                 "sources": [
                     {
                         "name": s.name,
@@ -92,16 +126,20 @@ class WebServer:
             headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
         await resp.prepare(request)
-        q: asyncio.Queue[str] = asyncio.Queue()
+        q: asyncio.Queue[object] = asyncio.Queue()
         self.clients.add(q)
         try:
             await resp.write(b"retry: 3000\n\n")
             while True:
                 try:
                     data = await asyncio.wait_for(q.get(), 15)
-                    await resp.write(f"data: {data}\n\n".encode())
                 except asyncio.TimeoutError:
                     await resp.write(b": ping\n\n")  # keeps proxies / mobile networks from dropping it
+                    continue
+                if data is _OVERFLOW:
+                    await resp.write(b'event: gap\ndata: {"reason":"queue_overflow"}\n\n')
+                    break
+                await resp.write(f"data: {data}\n\n".encode())
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         finally:
