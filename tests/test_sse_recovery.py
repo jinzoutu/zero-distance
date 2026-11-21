@@ -132,8 +132,45 @@ def test_overflow_closes_the_sse_socket_and_keeps_the_row(tmp_path: Path) -> Non
                 rest = await asyncio.wait_for(resp.content.read(), 2)
                 assert b"event: gap" in rest
                 assert b"queue_overflow" in rest
-                rows = await (await session.get(f"http://127.0.0.1:{port}/api/items")).json()
+                payload = await (await session.get(f"http://127.0.0.1:{port}/api/items")).json()
+                rows = payload["items"]
                 assert [r["uid"] for r in rows].count(item.uid) == 1
+                assert payload["today"].get("news") == 1
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(body())
+
+
+def test_empty_sqlite_items_is_a_successful_zero_row_snapshot(tmp_path: Path) -> None:
+    async def body() -> None:
+        _server, runner, port = await serve(Store(tmp_path / "empty.db"))
+        try:
+            async with ClientSession() as session:
+                resp = await session.get(f"http://127.0.0.1:{port}/api/items")
+                assert resp.status == 200
+                payload = await resp.json()
+                assert payload["items"] == []
+                assert payload["today"] == {}
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(body())
+
+
+def test_items_today_matches_the_rows_just_read(tmp_path: Path) -> None:
+    async def body() -> None:
+        store = Store(tmp_path / "today.db")
+        store.save_item(fixture_item("fixture:a", "第一条"))
+        store.save_item(fixture_item("fixture:b", "第二条"))
+        _server, runner, port = await serve(store)
+        try:
+            async with ClientSession() as session:
+                resp = await session.get(f"http://127.0.0.1:{port}/api/items")
+                assert resp.status == 200
+                payload = await resp.json()
+                assert sorted(r["uid"] for r in payload["items"]) == ["fixture:a", "fixture:b"]
+                assert payload["today"] == {"news": 2}
         finally:
             await runner.cleanup()
 

@@ -322,10 +322,16 @@ main { padding: 12px 0 60px; }
         showLoadError(r.status, detail);
         return;
       }
-      const rows = await r.json();
-      if (!Array.isArray(rows)) {
+      const body = await r.json();
+      const rows = body && Array.isArray(body.items) ? body.items : null;
+      if (!rows) {
         showLoadError(r.status, '响应无效');
         return;
+      }
+      // Tab counts come from this response, the same snapshot as these rows.
+      if (body.today && typeof body.today === 'object') {
+        state.today = body.today;
+        renderCounts();
       }
       if (reset) { state.oldest = null; state.done = false; state.uids.clear(); $('#feed').innerHTML = ''; hidePill(); }
       const frag = document.createDocumentFragment();
@@ -514,8 +520,8 @@ main { padding: 12px 0 60px; }
   async function loadStatus() {
     try {
       const s = await (await fetch('/api/status')).json();
-      state.today = s.today || {};
-      renderCounts();
+      // Source health only. Today's counts follow /api/items so a stale poll
+      // cannot disagree with the list just rendered from SQLite.
       let ok = 0;
       const html = s.sources.map((x) => {
         const good = x.last_ok && !x.error;

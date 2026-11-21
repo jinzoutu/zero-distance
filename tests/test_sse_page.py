@@ -120,6 +120,8 @@ STATE_JS = """(() => {
     live: live ? live.textContent.trim() : '',
     moreHidden: more ? getComputedStyle(more).display === 'none' : null,
     uids: [...document.querySelectorAll('[data-uid]')].map(el => el.dataset.uid),
+    allCount: (document.querySelector('[data-n=""]') || {}).textContent || '',
+    newsCount: (document.querySelector('[data-n="news"]') || {}).textContent || '',
   };
 })()"""
 
@@ -163,6 +165,48 @@ def fixture(uid: str, text: str, skew: float = 0) -> Item:
     )
 
 
+def test_empty_sqlite_shows_empty_not_a_failure(tmp_path: Path) -> None:
+    if not chrome_available():
+        pytest.skip("google-chrome is not installed")
+    asyncio.run(_empty_page(tmp_path))
+
+
+async def _empty_page(tmp_path: Path) -> None:
+    store = Store(tmp_path / "empty.db")
+    server = WebServer(store, [], "127.0.0.1", 0, None)
+    app = web.Application(middlewares=[server.auth])
+    app.router.add_get("/", server.index)
+    app.router.add_get("/api/items", server.items)
+    app.router.add_get("/api/status", server.status)
+    app.router.add_get("/api/stream", server.stream)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    proc = session = None
+    try:
+        async with ClientSession() as http:
+            resp = await http.get(f"http://127.0.0.1:{port}/api/items")
+            assert resp.status == 200
+            payload = await resp.json()
+            assert payload["items"] == []
+            assert payload["today"] == {}
+        proc, session, cdp = await launch(f"http://127.0.0.1:{port}/")
+        await cdp.call("Page.enable")
+        await cdp.call("Runtime.enable")
+        empty = await wait_for(
+            cdp,
+            lambda s: s["uids"] == [] and s["emptyHidden"] is False and s["emptyText"] == "暂无消息" and s["errHidden"] is True and s["allCount"] == "" and s["live"] == "实时",
+        )
+        assert "历史加载失败" not in empty["emptyText"]
+        await snap(cdp, "sse-empty-sqlite.png")
+    finally:
+        if proc is not None and session is not None:
+            await stop_chrome(proc, session)
+        await runner.cleanup()
+
+
 def test_page_recovers_history_and_separates_failure_from_empty(tmp_path: Path) -> None:
     if not chrome_available():
         pytest.skip("google-chrome is not installed")
@@ -173,7 +217,7 @@ async def _page(tmp_path: Path) -> None:
     store = Store(tmp_path / "page.db")
     saved = fixture("fixture:saved", "接口失败时不该显示暂无消息，重试后应出现这条")
     store.save_item(saved)
-    gate = {"fail": True}
+    gate = {"fail": False}
     server = WebServer(store, [], "127.0.0.1", 0, None)
 
     async def items(request: web.Request) -> web.Response:
@@ -197,34 +241,29 @@ async def _page(tmp_path: Path) -> None:
         await cdp.call("Page.enable")
         await cdp.call("Runtime.enable")
 
-        failed = await wait_for(
+        shown = await wait_for(
             cdp,
-            lambda s: s["errHidden"] is False and "HTTP 503" in s["errText"] and "sqlite busy" in s["errText"] and s["emptyHidden"] is True,
+            lambda s: s["uids"] == ["fixture:saved"] and s["errHidden"] is True and s["emptyHidden"] is True and s["allCount"] == "1" and s["newsCount"] == "1",
         )
-        assert "暂无消息" not in failed["errText"]
-        assert failed["uids"] == []
-        assert failed["moreHidden"] is True
-        await snap(cdp, "sse-after-api-failure.png")
+        assert shown["live"] in ("实时", "连接中")
+
+        gate["fail"] = True
+        await cdp.call("Runtime.evaluate", {"expression": "document.querySelector('#tabs .tab.on').click()"})
+        kept = await wait_for(
+            cdp,
+            lambda s: s["errHidden"] is False and "HTTP 503" in s["errText"] and "sqlite busy" in s["errText"] and s["uids"] == ["fixture:saved"] and s["emptyHidden"] is True and s["allCount"] == "1",
+        )
+        assert "暂无消息" not in kept["errText"]
+        await snap(cdp, "sse-503-keeps-list.png")
 
         gate["fail"] = False
         await cdp.call("Runtime.evaluate", {"expression": "document.querySelector('#retryItems').click()"})
-        retried = await wait_for(cdp, lambda s: s["uids"] == ["fixture:saved"] and s["errHidden"] is True and s["emptyHidden"] is True)
-        await snap(cdp, "sse-after-retry.png")
-        assert retried["live"] in ("实时", "连接中", "已断开，重连中")
-
-        await cdp.call(
-            "Runtime.evaluate",
-            {"expression": "const q=document.querySelector('#q'); q.value='___无此样本___'; q.dispatchEvent(new Event('input',{bubbles:true}));"},
-        )
-        empty = await wait_for(
+        retried = await wait_for(
             cdp,
-            lambda s: s["uids"] == [] and s["emptyHidden"] is False and s["errHidden"] is True and s["emptyText"] == "暂无消息" and s["moreHidden"] is True,
+            lambda s: s["uids"] == ["fixture:saved"] and s["errHidden"] is True and s["emptyHidden"] is True and s["allCount"] == "1",
         )
-        assert "历史加载失败" not in empty["emptyText"]
-        await snap(cdp, "sse-after-empty.png")
-
-        await cdp.call("Runtime.evaluate", {"expression": "document.querySelector('#qClear').click()"})
-        await wait_for(cdp, lambda s: s["uids"] == ["fixture:saved"] and s["emptyHidden"] is True)
+        await snap(cdp, "sse-503-retry-same-uid.png")
+        assert retried["live"] in ("实时", "连接中", "已断开，重连中")
 
         await cdp.call("Page.reload", {"ignoreCache": True})
         refreshed = await wait_for(cdp, lambda s: s["uids"] == ["fixture:saved"] and s["live"] == "实时" and s["errHidden"] is True)
@@ -257,16 +296,18 @@ async def _page(tmp_path: Path) -> None:
 
         caught_up = await wait_for(
             cdp,
-            lambda s: s["live"] == "实时" and s["uids"].count("fixture:saved") == 1 and s["uids"].count("fixture:catchup") == 1 and s["errHidden"] is True,
+            lambda s: s["live"] == "实时" and s["uids"].count("fixture:saved") == 1 and s["uids"].count("fixture:catchup") == 1 and s["errHidden"] is True and s["allCount"] == "2" and s["newsCount"] == "2",
             timeout=8,
         )
-        await snap(cdp, "sse-after-reconnect.png")
+        await snap(cdp, "sse-counts-match.png")
         assert caught_up["emptyHidden"] is True
 
         async with ClientSession() as http:
-            rows = await (await http.get(f"http://127.0.0.1:{port}/api/items")).json()
+            payload = await (await http.get(f"http://127.0.0.1:{port}/api/items")).json()
+        rows = payload["items"]
         assert [r["uid"] for r in rows].count("fixture:saved") == 1
         assert [r["uid"] for r in rows].count("fixture:catchup") == 1
+        assert payload["today"] == {"news": 2}
 
         await cdp.call("Network.enable")
         await cdp.call(

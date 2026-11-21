@@ -83,7 +83,11 @@ class WebServer:
         before = request.query.get("before")
         limit = min(int(request.query.get("limit", 50)), 200)
         rows = self.store.query_items(kinds or None, q, float(before) if before else None, limit)
-        return web.json_response(rows, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+        # Same connection, no await between the two reads: the badge and the
+        # rows are one SQLite snapshot, not the 30s /api/status poll.
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        today = self.store.count_items_since(midnight)
+        return web.json_response({"items": rows, "today": today}, dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
     async def status(self, request: web.Request) -> web.Response:
         midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
