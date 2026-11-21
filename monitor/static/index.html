@@ -118,7 +118,10 @@ main { padding: 12px 0 60px; }
 .foot a:hover { color: var(--text); }
 
 .more { display: block; margin: 16px auto 0; }
+.more[hidden] { display: none; }
 .empty { text-align: center; color: var(--muted); padding: 60px 0; font-size: 14px; }
+.empty.err { color: var(--danger); }
+.empty.err p { margin: 0 0 12px; }
 .newpill { position: fixed; left: 50%; transform: translateX(-50%); top: 118px; z-index: 30; background: var(--accent); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; display: none; }
 
 @media (max-width: 560px) {
@@ -180,6 +183,10 @@ main { padding: 12px 0 60px; }
 <main class="wrap">
   <div class="feed" id="feed"></div>
   <div class="empty" id="empty" hidden>暂无消息</div>
+  <div class="empty err" id="loadError" hidden>
+    <p id="loadErrorText"></p>
+    <button type="button" class="iconbtn" id="retryItems">重试</button>
+  </div>
   <button class="iconbtn more" id="more" hidden>加载更多</button>
 </main>
 
@@ -193,7 +200,7 @@ main { padding: 12px 0 60px; }
 
   const KIND_LABEL = { tweet: '推特', exchange: '交易所', news: '新闻' };
   const state = {
-    kind: '', q: '', oldest: null, loading: false, done: false,
+    kind: '', q: '', oldest: null, loading: false, done: false, retryReset: true,
     uids: new Set(), unseenAbove: 0, unreadHidden: 0,
     keywords: [], sound: store.get('sound', '1') === '1', exchangeAlert: store.get('exAlert', '1') === '1',
     notify: store.get('notify', '0') === '1', today: {},
@@ -286,17 +293,41 @@ main { padding: 12px 0 60px; }
   }
 
   // ---------- history ----------
+  // A failed /api/items read must not look like an empty history. The feed is
+  // replaced only after a successful list, so retry hits the same endpoint again.
+  function showLoadError(status, detail) {
+    const code = status ? 'HTTP ' + status : '网络错误';
+    $('#loadErrorText').textContent = detail ? `历史加载失败（${code}）：${detail}` : `历史加载失败（${code}）`;
+    $('#loadError').hidden = false;
+    $('#empty').hidden = true;
+  }
+  function hideLoadError() { $('#loadError').hidden = true; }
+
   async function load(reset) {
     if (state.loading) return;
     state.loading = true;
-    if (reset) { state.oldest = null; state.done = false; state.uids.clear(); $('#feed').innerHTML = ''; hidePill(); }
+    state.retryReset = !!reset;
     const params = new URLSearchParams({ limit: '50' });
     if (state.kind) params.set('kind', state.kind);
     if (state.q) params.set('q', state.q);
-    if (state.oldest) params.set('before', state.oldest);
+    if (!reset && state.oldest) params.set('before', state.oldest);
     try {
-      const r = await fetch('/api/items?' + params);
+      const r = await fetch('/api/items?' + params, { cache: 'no-store' });
+      if (!r.ok) {
+        let detail = '';
+        try {
+          const body = await r.json();
+          if (body && typeof body.error === 'string') detail = body.error;
+        } catch (_) { /* status alone is the failure */ }
+        showLoadError(r.status, detail);
+        return;
+      }
       const rows = await r.json();
+      if (!Array.isArray(rows)) {
+        showLoadError(r.status, '响应无效');
+        return;
+      }
+      if (reset) { state.oldest = null; state.done = false; state.uids.clear(); $('#feed').innerHTML = ''; hidePill(); }
       const frag = document.createDocumentFragment();
       for (const it of rows) {
         if (state.uids.has(it.uid)) continue;
@@ -306,14 +337,18 @@ main { padding: 12px 0 60px; }
       $('#feed').appendChild(frag);
       if (rows.length) state.oldest = rows[rows.length - 1].published;
       state.done = rows.length < 50;
+      hideLoadError();
     } catch (e) {
       console.error(e);
+      showLoadError(0, '');
     } finally {
       state.loading = false;
-      $('#more').hidden = state.done;
-      $('#empty').hidden = $('#feed').children.length > 0;
+      const failed = !$('#loadError').hidden;
+      $('#more').hidden = state.done || failed;
+      $('#empty').hidden = failed || $('#feed').children.length > 0;
     }
   }
+  $('#retryItems').onclick = () => load(!!state.retryReset);
 
   // ---------- live ----------
   function insertLive(it) {
@@ -347,15 +382,29 @@ main { padding: 12px 0 60px; }
   window.addEventListener('scroll', () => { if (window.scrollY < 60 && state.unseenAbove) hidePill(); }, { passive: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { state.unreadHidden = 0; document.title = baseTitle; } });
 
-  let es, retryTimer;
+  let es, retryTimer, reconnecting = false;
+  function scheduleReconnect(ms) {
+    if (reconnecting) return;
+    reconnecting = true;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { reconnecting = false; connect(); }, ms);
+  }
   function connect() {
     clearTimeout(retryTimer);
+    reconnecting = false;
+    if (es) es.close();
     es = new EventSource('/api/stream');
     es.onopen = () => setLive(true);
     es.onmessage = (ev) => { try { insertLive(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
+    es.addEventListener('gap', () => {
+      // Queue overflow: this socket is no longer live. Reconnect reloads /api/items.
+      setLive(false);
+      scheduleReconnect(3000);
+      es.close();
+    });
     es.onerror = () => {
       setLive(false);
-      if (es.readyState === EventSource.CLOSED) retryTimer = setTimeout(connect, 5000);
+      if (es.readyState === EventSource.CLOSED) scheduleReconnect(5000);
     };
   }
   let wasOff = false;
