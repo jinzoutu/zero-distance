@@ -34,6 +34,7 @@ class WebServer:
         self.host = host
         self.port = port
         self.password = password or ""
+        self.analysis = False
         self.clients: set[asyncio.Queue[object]] = set()
         self.started = time.time()
 
@@ -91,11 +92,21 @@ class WebServer:
 
     async def status(self, request: web.Request) -> web.Response:
         midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        yesterday = midnight - 86400
+        today = self.store.count_items_since(midnight)
+        since_yday = self.store.count_items_since(yesterday)
+        yday_only = {k: max(0, (since_yday.get(k) or 0) - (today.get(k) or 0)) for k in set(since_yday) | set(today)}
+        ai_today = self.store.count_ai_since(midnight, 6)
+        ai_since_yday = self.store.count_ai_since(yesterday, 6)
         return web.json_response(
             {
                 "now": time.time(),
                 "started": self.started,
-                "today": self.store.count_items_since(midnight),
+                "analysis": self.analysis,
+                "today": today,
+                "yesterday": yday_only,
+                "ai_high_today": ai_today,
+                "ai_high_yesterday": max(0, ai_since_yday - ai_today),
                 "sources": [
                     {
                         "name": s.name,

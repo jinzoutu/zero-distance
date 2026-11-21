@@ -265,5 +265,5 @@ def test_page_separates_empty_history_from_load_failure() -> None:
     assert 'id="loadError"' in html
     assert 'id="retryItems"' in html
     assert "历史加载失败" in html
-    assert "暂无消息" in html
+    assert "还没有快讯" in html
     assert "addEventListener('gap'" in html or 'addEventListener("gap"' in html

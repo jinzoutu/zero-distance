@@ -197,7 +197,7 @@ async def _empty_page(tmp_path: Path) -> None:
         await cdp.call("Runtime.enable")
         empty = await wait_for(
             cdp,
-            lambda s: s["uids"] == [] and s["emptyHidden"] is False and s["emptyText"] == "暂无消息" and s["errHidden"] is True and s["allCount"] == "" and s["live"] == "实时",
+            lambda s: s["uids"] == [] and s["emptyHidden"] is False and "还没有快讯" in s["emptyText"] and s["errHidden"] is True and s["allCount"] == "" and s["live"] == "监控运行中",
         )
         assert "历史加载失败" not in empty["emptyText"]
         await snap(cdp, "sse-empty-sqlite.png")
@@ -245,7 +245,7 @@ async def _page(tmp_path: Path) -> None:
             cdp,
             lambda s: s["uids"] == ["fixture:saved"] and s["errHidden"] is True and s["emptyHidden"] is True and s["allCount"] == "1" and s["newsCount"] == "1",
         )
-        assert shown["live"] in ("实时", "连接中")
+        assert shown["live"] in ("监控运行中", "连接中")
 
         gate["fail"] = True
         await cdp.call("Runtime.evaluate", {"expression": "document.querySelector('#tabs .tab.on').click()"})
@@ -263,16 +263,16 @@ async def _page(tmp_path: Path) -> None:
             lambda s: s["uids"] == ["fixture:saved"] and s["errHidden"] is True and s["emptyHidden"] is True and s["allCount"] == "1",
         )
         await snap(cdp, "sse-503-retry-same-uid.png")
-        assert retried["live"] in ("实时", "连接中", "已断开，重连中")
+        assert retried["live"] in ("监控运行中", "连接中", "已断开，正在重连")
 
         await cdp.call("Page.reload", {"ignoreCache": True})
-        refreshed = await wait_for(cdp, lambda s: s["uids"] == ["fixture:saved"] and s["live"] == "实时" and s["errHidden"] is True)
+        refreshed = await wait_for(cdp, lambda s: s["uids"] == ["fixture:saved"] and s["live"] == "监控运行中" and s["errHidden"] is True)
         await snap(cdp, "sse-after-refresh.png")
         assert refreshed["uids"].count("fixture:saved") == 1
 
         caught = fixture("fixture:catchup", "队列溢出后重连应从 SQLite 把这条画回来", skew=5)
         store.save_item(caught)
-        await wait_for(cdp, lambda s: s["live"] == "实时" and len(server.clients) >= 1)
+        await wait_for(cdp, lambda s: s["live"] == "监控运行中" and len(server.clients) >= 1)
         # A reloaded page can leave the previous socket in the set until the
         # next write. Fill every current client so the visible one is dropped.
         stuck = list(server.clients)
@@ -287,7 +287,7 @@ async def _page(tmp_path: Path) -> None:
         deadline = loop.time() + 4
         while loop.time() < deadline:
             cur = await page_state(cdp)
-            if cur.get("live") == "已断开，重连中":
+            if cur.get("live") == "已断开，正在重连":
                 disconnected = cur
                 await snap(cdp, "sse-after-overflow-disconnected.png")
                 break
@@ -296,7 +296,7 @@ async def _page(tmp_path: Path) -> None:
 
         caught_up = await wait_for(
             cdp,
-            lambda s: s["live"] == "实时" and s["uids"].count("fixture:saved") == 1 and s["uids"].count("fixture:catchup") == 1 and s["errHidden"] is True and s["allCount"] == "2" and s["newsCount"] == "2",
+            lambda s: s["live"] == "监控运行中" and s["uids"].count("fixture:saved") == 1 and s["uids"].count("fixture:catchup") == 1 and s["errHidden"] is True and s["allCount"] == "2" and s["newsCount"] == "2",
             timeout=8,
         )
         await snap(cdp, "sse-counts-match.png")
