@@ -260,6 +260,62 @@ def test_analysis_stays_disabled() -> None:
     assert cfg["analysis"]["enabled"] is False
 
 
+def test_webserver_accepts_production_analysis_keyword(tmp_path: Path) -> None:
+    """Production __main__.py keeps calling WebServer(..., analysis=analyzer is not None)."""
+    import inspect
+
+    param = inspect.signature(WebServer.__init__).parameters["analysis"]
+    assert param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert param.default is False
+
+    async def body() -> None:
+        store = Store(tmp_path / "kw.db")
+        off = WebServer(store, [], "127.0.0.1", 0, None, analysis=False)
+        plain = WebServer(store, [], "127.0.0.1", 0, None)
+        on = WebServer(store, [], "127.0.0.1", 0, None, analysis=True)
+        assert off.analysis is False
+        assert plain.analysis is False
+        assert on.analysis is True
+
+        q: asyncio.Queue = asyncio.Queue()
+        off.clients.add(q)
+        for _ in range(1000):
+            q.put_nowait("stale")
+        item = fixture_item("fixture:analysis-off")
+        off.broadcast(item)
+        assert q not in off.clients
+
+        _server, runner, port = await serve(store)
+        try:
+            async with ClientSession() as session:
+                status = await (await session.get(f"http://127.0.0.1:{port}/api/status")).json()
+            assert status["analysis"] is False
+        finally:
+            await runner.cleanup()
+
+        server_on, runner_on, port_on = await _serve_with_analysis(store, True)
+        try:
+            async with ClientSession() as session:
+                status_on = await (await session.get(f"http://127.0.0.1:{port_on}/api/status")).json()
+            assert status_on["analysis"] is True
+        finally:
+            await runner_on.cleanup()
+
+    asyncio.run(body())
+
+
+async def _serve_with_analysis(store: Store, analysis: bool) -> tuple[WebServer, web.AppRunner, int]:
+    server = WebServer(store, [], "127.0.0.1", 0, None, analysis=analysis)
+    app = web.Application(middlewares=[server.auth])
+    app.router.add_get("/api/status", server.status)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    return server, runner, port
+
+
 def test_page_separates_empty_history_from_load_failure() -> None:
     html = (ROOT / "monitor" / "static" / "index.html").read_text(encoding="utf-8")
     assert 'id="loadError"' in html

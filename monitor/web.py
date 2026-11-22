@@ -28,13 +28,15 @@ _OVERFLOW = object()
 
 
 class WebServer:
-    def __init__(self, store: Store, sources: list[Source], host: str, port: int, password: str | None):
+    def __init__(self, store: Store, sources: list[Source], host: str, port: int, password: str | None, *, analysis: bool = False):
         self.store = store
         self.sources = sources
         self.host = host
         self.port = port
         self.password = password or ""
-        self.analysis = False
+        # Production __main__.py passes analysis=analyzer is not None.
+        # False keeps AI controls hidden and does not change the SSE overflow path.
+        self.analysis = bool(analysis)
         self.clients: set[asyncio.Queue[object]] = set()
         self.started = time.time()
 
