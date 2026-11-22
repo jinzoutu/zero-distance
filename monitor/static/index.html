@@ -561,8 +561,9 @@ body.detail-open #detail { display: flex; }
 .scrim {
   display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 20;
 }
-body.nav-open .scrim, body.detail-open .scrim { display: block; }
-body.detail-open .scrim { /* mobile only, see media */ }
+body.nav-open .scrim { display: block; }
+/* Above 720px the detail sits beside the list, so this scrim must stay hidden.
+   The phone breakpoint turns it on underneath the fixed detail panel. */
 
 /* mobile top (hidden on desktop) */
 .m-top { display: none; }
