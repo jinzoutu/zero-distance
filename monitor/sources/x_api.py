@@ -6,10 +6,11 @@ Default monitoring stays on twitterapi.io. This module is used only when
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -105,6 +106,44 @@ class XRecentSearch(Source):
         self.notes = {k.lower(): v for k, v in (notes or {}).items()}
         self.max_pages = max_pages
 
+    def now(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+    def _cold_start(self) -> str:
+        moment = self.now() - timedelta(seconds=max(float(self.interval), 1))
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _load_page(self, key: str) -> dict | None:
+        raw = self.store.get(key) or ""
+        if not raw:
+            return None
+        try:
+            loaded = json.loads(raw)
+        except Exception:
+            return None
+        return loaded if isinstance(loaded, dict) else None
+
+    def _save_page(self, key: str, payload: dict | None) -> None:
+        self.store.set(key, "" if not payload else json.dumps(payload, separators=(",", ":")))
+
+    def _error_label(self, errors: list) -> str:
+        first = errors[0] if errors else {}
+        if not isinstance(first, dict):
+            return "errors"
+        status = first.get("status")
+        title = first.get("title") or ""
+        label = f"{status}" if status else (title or "errors")
+        return _redact(str(label), self.bearer)
+
+    def _items(self, posts: list[dict], users: dict[str, dict], tweets: dict[str, dict]) -> list[Item]:
+        return [self._to_item(post, users, tweets) for post in posts if post.get("id")]
+
+    def _remember(self, key: str, since: str, start: str, token: str, newest: str, used: str, stuck: bool = False) -> None:
+        self._save_page(key, {
+            "since": since, "start": start, "token": token,
+            "newest": newest, "used": used, "stuck": stuck,
+        })
+
     def _fail(self, message: str, backoff: float) -> SourceError:
         return SourceError(_redact(message, self.bearer), backoff=backoff)
 
@@ -162,8 +201,21 @@ class XRecentSearch(Source):
         )
 
     async def poll(self) -> list[Item]:
-        key = f"since:{self.name}"
-        since = self.store.get(key)
+        since_key = f"since:{self.name}"
+        page_key = f"xpage:{self.name}"
+        since = self.store.get(since_key)
+        saved = self._load_page(page_key)
+        if saved and (saved.get("stuck") or (saved.get("token") and saved.get("token") == saved.get("used"))):
+            self._remember(page_key, str(saved.get("since") or since or ""), str(saved.get("start") or ""), str(saved.get("token") or ""), str(saved.get("newest") or ""), str(saved.get("used") or saved.get("token") or ""), True)
+            raise self._fail("官方 X 读取游标没有前进，未推进水位", 30)
+
+        window_since = str((saved or {}).get("since") or since or "")
+        window_start = str((saved or {}).get("start") or "")
+        resume = str((saved or {}).get("token") or "")
+        newest = str((saved or {}).get("newest") or "")
+        if not resume and not window_since and not window_start:
+            window_start = self._cold_start()
+
         params = {
             "query": self.query,
             "max_results": "100",
@@ -171,40 +223,77 @@ class XRecentSearch(Source):
             "expansions": "author_id,referenced_tweets.id,referenced_tweets.id.author_id",
             "user.fields": "username,public_metrics",
         }
-        if since:
-            params["since_id"] = since
+        if window_since:
+            params["since_id"] = window_since
+        elif window_start:
+            params["start_time"] = window_start
+
         posts: list[dict] = []
         users: dict[str, dict] = {}
         tweets: dict[str, dict] = {}
-        first_newest = None
-        next_token = None
-        page = 0
+        next_token = resume or None
+        sent = ""
+        fetched = 0
         while True:
-            page += 1
-            # Leave the watermark unchanged when the window is longer than this
-            # poll. Moving since_id to the newest id here would skip the tail.
-            if page > self.max_pages:
-                raise self._fail("官方 X 读取分页未完成，未推进水位", 30)
+            if fetched >= self.max_pages:
+                self._remember(page_key, window_since, window_start, next_token or "", newest, sent, False)
+                return self._items(posts, users, tweets)
             page_params = dict(params)
             if next_token:
                 page_params["next_token"] = next_token
-            data = await self._get(page_params)
-            if page == 1:
-                first_newest = (data.get("meta") or {}).get("newest_id")
+            sent = next_token or ""
+            try:
+                data = await self._get(page_params)
+            except SourceError:
+                if posts:
+                    self._remember(page_key, window_since, window_start, sent, newest, "", False)
+                    return self._items(posts, users, tweets)
+                if window_start and not window_since:
+                    self._remember(page_key, "", window_start, resume, newest, "", False)
+                raise
+            if not isinstance(data, dict):
+                data = {}
+            errors = data.get("errors") or []
+            if not isinstance(errors, list):
+                errors = []
+            if errors and not (data.get("data") or []):
+                if posts:
+                    self._remember(page_key, window_since, window_start, sent, newest, "", False)
+                    return self._items(posts, users, tweets)
+                if window_start and not window_since:
+                    self._remember(page_key, "", window_start, resume, newest, "", False)
+                raise self._fail(f"官方 X 读取响应错误 ({self._error_label(errors)})", 60)
+            if errors:
+                log.warning("官方 X 读取响应含 errors status=%s", self._error_label(errors))
+            meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+            if not newest and meta.get("newest_id"):
+                newest = str(meta.get("newest_id"))
+            new_token = meta.get("next_token") or ""
+            if sent and new_token == sent:
+                self._remember(page_key, window_since, window_start, sent, newest, sent, True)
+                if posts:
+                    return self._items(posts, users, tweets)
+                raise self._fail("官方 X 读取游标没有前进，未推进水位", 30)
             posts.extend(data.get("data") or [])
             included = data.get("includes") or {}
             for user in included.get("users") or []:
-                if user.get("id"):
+                if isinstance(user, dict) and user.get("id"):
                     users[user["id"]] = user
             for tweet in included.get("tweets") or []:
-                if tweet.get("id"):
+                if isinstance(tweet, dict) and tweet.get("id"):
                     tweets[tweet["id"]] = tweet
-            next_token = (data.get("meta") or {}).get("next_token") or None
+            fetched += 1
+            next_token = new_token or None
             if not next_token:
                 break
-        items = [self._to_item(post, users, tweets) for post in posts if post.get("id")]
-        if first_newest and str(first_newest).isdigit() and (not since or int(first_newest) > int(since)):
-            self.store.set(key, str(first_newest))
+        items = self._items(posts, users, tweets)
+        if newest and str(newest).isdigit() and (not since or int(newest) > int(since)):
+            self.store.set(since_key, str(newest))
+            self._save_page(page_key, None)
+        elif window_start and not window_since:
+            self._remember(page_key, "", window_start, "", "", "", False)
+        else:
+            self._save_page(page_key, None)
         return items
 
 

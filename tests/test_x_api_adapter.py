@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -400,9 +401,12 @@ def test_unfinished_pages_do_not_skip_the_tail(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
     pages = _paged(["30", "20", "10"], "30")
     seen: list[str] = []
+    starts: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.params.get("next_token", ""))
+        starts.append(request.url.params.get("start_time", ""))
+        assert request.url.params.get("since_id") == "1"
         index = 0 if "next_token" not in request.url.params else int(request.url.params["next_token"].split("-")[1])
         return httpx.Response(200, json=pages[index])
 
@@ -412,15 +416,15 @@ def test_unfinished_pages_do_not_skip_the_tail(tmp_path: Path, monkeypatch: pyte
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
             sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
             sources[0].max_pages = 2
-            with pytest.raises(SourceError) as caught:
-                await sources[0].poll()
+            first = await sources[0].poll()
+            assert [it.uid for it in first] == ["tw:30", "tw:20"]
             assert store.get("since:x-accounts-1") == "1"
-            assert FIXTURE_BEARER not in str(caught.value)
-            sources[0].max_pages = 5
-            items = await sources[0].poll()
-        assert [it.uid for it in items] == ["tw:30", "tw:20", "tw:10"]
+            restarted = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
+            second = await restarted[0].poll()
+        assert [it.uid for it in second] == ["tw:10"]
         assert store.get("since:x-accounts-1") == "30"
-        assert "" in seen and "more-1" in seen and "more-2" in seen
+        assert seen == ["", "more-1", "more-2"]
+        assert starts == ["", "", ""]
 
     _run(body())
 
@@ -442,13 +446,14 @@ def test_cursor_failure_retries_the_same_window(tmp_path: Path, monkeypatch: pyt
         store.set("since:x-accounts-1", "1")
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
             sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
-            with pytest.raises(SourceError) as caught:
-                await sources[0].poll()
+            first = await sources[0].poll()
+            assert [it.uid for it in first] == ["tw:30"]
             assert store.get("since:x-accounts-1") == "1"
-            assert FIXTURE_BEARER not in str(caught.value)
-            items = await sources[0].poll()
-        assert [it.uid for it in items] == ["tw:30", "tw:10"]
+            restarted = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
+            second = await restarted[0].poll()
+        assert [it.uid for it in second] == ["tw:10"]
         assert store.get("since:x-accounts-1") == "30"
+        assert calls["n"] == 3
 
     _run(body())
 
@@ -457,18 +462,23 @@ def test_first_window_follows_every_page_before_moving_since(tmp_path: Path, mon
     monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
     pages = _paged(["30", "10"], "30")
 
+    starts: list[str] = []
+
     def respond(request: httpx.Request) -> httpx.Response:
         index = 0 if "next_token" not in request.url.params else 1
         assert request.url.params.get("since_id") is None
+        starts.append(request.url.params["start_time"])
         return httpx.Response(200, json=pages[index])
 
     async def body() -> None:
         store = Store(tmp_path / "first.db")
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
             sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
+            sources[0].now = lambda: datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
             items = await sources[0].poll()
         assert [it.uid for it in items] == ["tw:30", "tw:10"]
         assert store.get("since:x-accounts-1") == "30"
+        assert starts == ["2026-11-22T11:59:30Z", "2026-11-22T11:59:30Z"]
 
     _run(body())
 
@@ -516,3 +526,106 @@ def test_runner_log_redacts_bearer(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     caplog.set_level(logging.DEBUG)
     _run(body())
     assert FIXTURE_BEARER not in caplog.text
+
+
+def test_cold_start_keeps_the_same_start_when_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    starts: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.x.com"
+        assert "since_id" not in request.url.params
+        starts.append(request.url.params["start_time"])
+        return httpx.Response(200, json={"meta": {"result_count": 0}})
+
+    async def body() -> None:
+        store = Store(tmp_path / "empty.db")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            first = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            first.now = lambda: datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
+            assert await first.poll() == []
+            assert store.get("since:x-accounts-1") is None
+            second = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            second.now = lambda: datetime(2026, 11, 22, 13, 0, tzinfo=timezone.utc)
+            assert await second.poll() == []
+        assert starts == ["2026-11-22T11:59:30Z", "2026-11-22T11:59:30Z"]
+
+    _run(body())
+
+
+def test_request_budget_resumes_without_duplicates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    pages = _paged(["50", "40", "30", "20", "10"], "50")
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.params.get("next_token", ""))
+        index = 0 if "next_token" not in request.url.params else int(request.url.params["next_token"].split("-")[1])
+        return httpx.Response(200, json=pages[index])
+
+    async def body() -> None:
+        store = Store(tmp_path / "budget.db")
+        store.set("since:x-accounts-1", "1")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            source = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            assert source.max_pages == 3
+            first = await source.poll()
+            assert [it.uid for it in first] == ["tw:50", "tw:40", "tw:30"]
+            assert store.get("since:x-accounts-1") == "1"
+            restarted = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            second = await restarted.poll()
+        assert [it.uid for it in second] == ["tw:20", "tw:10"]
+        assert store.get("since:x-accounts-1") == "50"
+        assert calls == ["", "more-1", "more-2", "more-3", "more-4"]
+        assert len({*calls}) == len(calls)
+
+    _run(body())
+
+
+def test_stuck_cursor_makes_no_further_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    calls = {"n": 0}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        token = "again" if "next_token" not in request.url.params else request.url.params["next_token"]
+        return httpx.Response(200, json=_page("30" if calls["n"] == 1 else "29", "30", token))
+
+    async def body() -> None:
+        store = Store(tmp_path / "stuck.db")
+        store.set("since:x-accounts-1", "1")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            source = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            source.max_pages = 3
+            first = await source.poll()
+            assert [it.uid for it in first] == ["tw:30"]
+            assert store.get("since:x-accounts-1") == "1"
+            made = calls["n"]
+            restarted = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            with pytest.raises(SourceError) as caught:
+                await restarted.poll()
+            assert "前进" in str(caught.value)
+            assert FIXTURE_BEARER not in str(caught.value)
+            assert calls["n"] == made
+
+    _run(body())
+
+
+def test_errors_without_posts_are_not_a_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"errors": [{"title": FIXTURE_BEARER, "status": 400}], "meta": {"next_token": "more-1"}})
+
+    async def body() -> None:
+        store = Store(tmp_path / "err.db")
+        store.set("since:x-accounts-1", "1")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            source = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)[0]
+            with pytest.raises(SourceError) as caught:
+                await source.poll()
+        assert "400" in str(caught.value)
+        assert FIXTURE_BEARER not in str(caught.value)
+        assert store.get("since:x-accounts-1") == "1"
+
+    _run(body())
