@@ -250,6 +250,13 @@ async def _run(tmp_path: Path) -> None:
         await asyncio.sleep(0.1)
         assert (await probe(cdp))["open"] is False
         await click_row(cdp, 0)
+        await evaluate(cdp, "document.querySelector('#btnMenu').click()")
+        await asyncio.sleep(0.15)
+        nav = await probe(cdp)
+        await shot(cdp, "sse-detail-nav-open-after.png")
+        assert await evaluate(cdp, "document.body.classList.contains('nav-open')") is True
+        assert nav["open"] is True
+        assert nav["title"]["inDetail"] is True and nav["title"]["isScrim"] is False, nav
         await evaluate(cdp, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
         await asyncio.sleep(0.1)
         assert (await probe(cdp))["open"] is False
@@ -259,6 +266,11 @@ async def _run(tmp_path: Path) -> None:
         await click_row(cdp, 0)
         again = await probe(cdp)
         assert again["scrimDisplay"] == "none" and again["title"]["inDetail"] is True, again
+        await evaluate(cdp, "document.body.classList.add('nav-open')")
+        await asyncio.sleep(0.1)
+        desk_nav = await probe(cdp)
+        await shot(cdp, "sse-detail-desktop-nav-open-after.png")
+        assert desk_nav["title"]["inDetail"] is True and desk_nav["title"]["isScrim"] is False, desk_nav
     finally:
         if proc is not None and session is not None:
             await stop(proc, session)

@@ -563,7 +563,9 @@ body.detail-open #detail { display: flex; }
 }
 body.nav-open .scrim { display: block; }
 /* Above 720px the detail sits beside the list, so this scrim must stay hidden.
-   The phone breakpoint turns it on underneath the fixed detail panel. */
+   A later rule wins when both classes are set. The phone breakpoint turns the
+   scrim back on underneath the fixed detail panel. */
+body.detail-open .scrim { display: none; }
 
 /* mobile top (hidden on desktop) */
 .m-top { display: none; }
