@@ -385,3 +385,134 @@ def test_unknown_provider_does_not_call_third_party(tmp_path: Path, monkeypatch:
     _run(body())
     assert "not-a-provider" not in caplog.text
     assert FIXTURE_THIRD_PARTY not in caplog.text
+
+
+def _paged(ids: list[str], newest: str) -> dict:
+    """Newest-first pages. The last page has no next_token."""
+    pages = []
+    for index, tweet_id in enumerate(ids):
+        token = f"more-{index + 1}" if index + 1 < len(ids) else None
+        pages.append(_page(tweet_id, newest if index == 0 else tweet_id, token))
+    return pages
+
+
+def test_unfinished_pages_do_not_skip_the_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    pages = _paged(["30", "20", "10"], "30")
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("next_token", ""))
+        index = 0 if "next_token" not in request.url.params else int(request.url.params["next_token"].split("-")[1])
+        return httpx.Response(200, json=pages[index])
+
+    async def body() -> None:
+        store = Store(tmp_path / "tail.db")
+        store.set("since:x-accounts-1", "1")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
+            sources[0].max_pages = 2
+            with pytest.raises(SourceError) as caught:
+                await sources[0].poll()
+            assert store.get("since:x-accounts-1") == "1"
+            assert FIXTURE_BEARER not in str(caught.value)
+            sources[0].max_pages = 5
+            items = await sources[0].poll()
+        assert [it.uid for it in items] == ["tw:30", "tw:20", "tw:10"]
+        assert store.get("since:x-accounts-1") == "30"
+        assert "" in seen and "more-1" in seen and "more-2" in seen
+
+    _run(body())
+
+
+def test_cursor_failure_retries_the_same_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    calls = {"n": 0}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            return httpx.Response(500, json={"error": FIXTURE_BEARER})
+        if "next_token" not in request.url.params:
+            return httpx.Response(200, json=_page("30", "30", "more-1"))
+        return httpx.Response(200, json=_page("10", "10"))
+
+    async def body() -> None:
+        store = Store(tmp_path / "retry.db")
+        store.set("since:x-accounts-1", "1")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
+            with pytest.raises(SourceError) as caught:
+                await sources[0].poll()
+            assert store.get("since:x-accounts-1") == "1"
+            assert FIXTURE_BEARER not in str(caught.value)
+            items = await sources[0].poll()
+        assert [it.uid for it in items] == ["tw:30", "tw:10"]
+        assert store.get("since:x-accounts-1") == "30"
+
+    _run(body())
+
+
+def test_first_window_follows_every_page_before_moving_since(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    pages = _paged(["30", "10"], "30")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        index = 0 if "next_token" not in request.url.params else 1
+        assert request.url.params.get("since_id") is None
+        return httpx.Response(200, json=pages[index])
+
+    async def body() -> None:
+        store = Store(tmp_path / "first.db")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, store)
+            items = await sources[0].poll()
+        assert [it.uid for it in items] == ["tw:30", "tw:10"]
+        assert store.get("since:x-accounts-1") == "30"
+
+    _run(body())
+
+
+def test_default_config_never_calls_official_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TWITTERAPI_IO_KEY", FIXTURE_THIRD_PARTY)
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+    hosts: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(200, json={"tweets": []})
+
+    async def body() -> None:
+        cfg = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
+        assert cfg["twitter"]["provider"] == "twitterapi.io"
+        assert cfg["analysis"]["enabled"] is False
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            sources = select_twitter_sources(cfg["twitter"], http, Store(tmp_path / "default.db"))
+            assert sources and all(isinstance(s, TwitterSearch) for s in sources)
+            for source in sources:
+                await source.poll()
+        assert hosts
+        assert set(hosts) == {"api.twitterapi.io"}
+
+    _run(body())
+
+
+def test_runner_log_redacts_bearer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setenv("X_API_BEARER_TOKEN", FIXTURE_BEARER)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.TransportError(f"transport failed {FIXTURE_BEARER}")
+
+    async def body() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            sources = select_twitter_sources(_cfg(provider="x")["twitter"], http, Store(tmp_path / "log.db"))
+            task = asyncio.create_task(sources[0].run(asyncio.Queue(), 60))
+            await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert FIXTURE_BEARER not in sources[0].last_error
+
+    caplog.set_level(logging.DEBUG)
+    _run(body())
+    assert FIXTURE_BEARER not in caplog.text

@@ -178,12 +178,18 @@ class XRecentSearch(Source):
         tweets: dict[str, dict] = {}
         first_newest = None
         next_token = None
-        for page in range(self.max_pages if since else 1):
+        page = 0
+        while True:
+            page += 1
+            # Leave the watermark unchanged when the window is longer than this
+            # poll. Moving since_id to the newest id here would skip the tail.
+            if page > self.max_pages:
+                raise self._fail("官方 X 读取分页未完成，未推进水位", 30)
             page_params = dict(params)
             if next_token:
                 page_params["next_token"] = next_token
             data = await self._get(page_params)
-            if page == 0:
+            if page == 1:
                 first_newest = (data.get("meta") or {}).get("newest_id")
             posts.extend(data.get("data") or [])
             included = data.get("includes") or {}
@@ -193,12 +199,13 @@ class XRecentSearch(Source):
             for tweet in included.get("tweets") or []:
                 if tweet.get("id"):
                     tweets[tweet["id"]] = tweet
-            next_token = (data.get("meta") or {}).get("next_token")
+            next_token = (data.get("meta") or {}).get("next_token") or None
             if not next_token:
                 break
-        if first_newest and (not since or int(first_newest) > int(since)):
+        items = [self._to_item(post, users, tweets) for post in posts if post.get("id")]
+        if first_newest and str(first_newest).isdigit() and (not since or int(first_newest) > int(since)):
             self.store.set(key, str(first_newest))
-        return [self._to_item(post, users, tweets) for post in posts if post.get("id")]
+        return items
 
 
 def build_x_sources(http: httpx.AsyncClient, store: Store, bearer: str, cfg: dict) -> list[Source]:
