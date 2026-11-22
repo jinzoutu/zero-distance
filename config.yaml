@@ -33,6 +33,7 @@ analysis:
 
 twitter:
   enabled: true
+  provider: twitterapi.io  # 默认第三方。改成 x 才用官方 Recent Search，并在 .env 填写 X_API_BEARER_TOKEN。缺凭证不会回退。
   interval_seconds: 30      # 每组账号多久查一次。越短越实时，也越贵（见 README 成本估算）
   group_size: 20            # 每个查询合并多少个账号
   exclude_replies: true     # 不看回复，只看原推/转推/引用

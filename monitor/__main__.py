@@ -17,7 +17,7 @@ from .notifier import Telegram, format_alert, format_raw
 from .sources.base import Source
 from .sources.exchanges import BinanceAnnouncements, BybitAnnouncements, OkxAnnouncements
 from .sources.rss import RssFeed
-from .sources.twitter import build_twitter_sources
+from .sources.x_api import select_twitter_sources
 from .store import Store
 from .web import WebServer
 
@@ -40,12 +40,7 @@ def load_env(path: str = ".env") -> None:
 def build_sources(cfg: dict, http: httpx.AsyncClient, store: Store) -> list[Source]:
     sources: list[Source] = []
 
-    tw = cfg.get("twitter") or {}
-    tw_key = os.environ.get("TWITTERAPI_IO_KEY", "")
-    if tw.get("enabled", True) and tw_key:
-        sources += build_twitter_sources(http, store, tw_key, tw)
-    elif tw.get("enabled", True):
-        log.warning("TWITTERAPI_IO_KEY 未设置，跳过推特监控")
+    sources += select_twitter_sources(cfg.get("twitter") or {}, http, store)
 
     news = cfg.get("news") or {}
     for f in news.get("feeds") or []:
@@ -182,7 +177,7 @@ async def main_async(args: argparse.Namespace) -> None:
         webserver = None
         if wcfg.get("enabled", True):
             webserver = WebServer(store, sources, wcfg.get("host", "0.0.0.0"), int(os.environ.get("WEB_PORT") or wcfg.get("port", 8080)),
-                                  os.environ.get("WEB_PASSWORD"))
+                                  os.environ.get("WEB_PASSWORD"), analysis=analyzer is not None)
         pipeline = Pipeline(cfg, store, analyzer, Market(http), raw_tg, ai_tg, webserver)
         max_age = float(cfg.get("max_item_age_minutes", 120)) * 60
 
