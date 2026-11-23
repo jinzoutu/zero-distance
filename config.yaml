@@ -31,6 +31,26 @@ analysis:
     - airdrop link
     - 抽奖
 
+# AI 研究员：重要消息自动启动多步研究（搜集 → 核查 → 评估 → 撰写 → 审批 → 推送），网页「AI 研究员」标签页查看
+# 设计说明见 docs/ai-researcher-design.md。没有 ANTHROPIC_API_KEY 时自动用模拟回放模式（不花钱，适合演示）
+research:
+  enabled: true
+  mode: auto                # auto：有 key 用 Claude，没有用模拟；也可写死 claude / mock
+  model: claude-opus-5-5
+  effort: low
+  max_concurrent: 2         # 同时跑几个任务（等待人工确认的任务不占名额）
+  step_attempts: 3          # 每一步最多尝试几次（限流、超时等可重试错误）
+  auto_trigger:             # 什么样的新消息自动启动研究；也可以在资讯流里对任意一条点「研究」
+    kinds: [exchange]       # 交易所公告一律研究
+    keywords: [hack, exploit, 被盗, 漏洞, will list, delist, ETF, SEC]
+    max_per_hour: 6         # 防止消息爆发时把 token 烧光
+  approval:
+    min_confidence: 0.6     # 核查置信度低于这个值 → 问人
+    require_for_priority: [P0]   # 这些优先级推送前必须人工确认
+    timeout_minutes: 10     # 人没回应 → 按安全默认：不推送，仅存档
+    undo_seconds: 5         # 人点「推送」后的反悔时间
+    recheck_delay_seconds: 20
+
 twitter:
   enabled: true
   interval_seconds: 30      # 每组账号多久查一次。越短越实时，也越贵（见 README 成本估算）

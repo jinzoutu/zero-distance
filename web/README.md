@@ -147,3 +147,15 @@ className={'tab' + (kind === t.kind ? ' on' : '')}
 3. 加一个快捷键：`j`/`k` 在卡片间移动焦点，`/` 聚焦搜索框。想想该写成哪种 hook。
 4. 把 AI 分析结果显示到卡片上：分数、利多/利空、风险点。先在 `types.ts` 加字段，再改 `Card.tsx`。
 5. 消息上千条时列表会变卡。试试只渲染视口附近的卡片（虚拟列表），并想想它和"阅读位置保护"怎么配合。
+
+## 七、AI 研究员页面用到的新东西
+
+设计取舍见 `../docs/ai-researcher-design.md`，这里只讲代码层面值得看的地方：
+
+1. **快照 + 增量的 reducer**（`hooks/useResearch.ts`）。任务快照整份替换；流式文字的增量带 `at`（起始位置），只有本地长度刚好等于 `at` 才追加。
+   这让「追加」变成幂等操作：断线重连补发、事件重复到达都不会把字写两遍。练习：给这个 reducer 写测试，模拟「同一个 delta 收两次」「delta 比快照先到」。
+2. **先拿序号再订阅**。`GET /api/research/tasks` 返回 `seq`，再用 `?since=seq` 订阅事件流，两步之间发生的事件会被服务端补发。这是「快照 + 事件流」组合里最容易漏的一步。
+3. **useSyncExternalStore 做路由**（`hooks/useHashRoute.ts`）。和 `useNow` 同一个模式：订阅浏览器的 `hashchange`。
+4. **forwardRef + 焦点管理**（`ResearchView.tsx`、`TaskDetail.tsx`）。用户点开任务时把焦点移到详情标题；任务自己状态变化时不移焦点。
+5. **两级 live region**（`hooks/useAnnouncer.ts`）。polite / assertive 分开；同一句话连续播报时加一个零宽字符让读屏重念。
+6. **状态词典**（`lib/research.ts`）。所有状态的文案、图标、语气集中在一张表里，列表、流水线、时间线查的是同一张表，保证同一个状态在哪里都说同一句话。

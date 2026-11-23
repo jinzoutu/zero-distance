@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from 'react';
 import type { Entry } from '../hooks/useFeed';
 import { useLatest } from '../hooks/useLatest';
 import { matchesKeyword } from '../lib/format';
+import type { Task } from '../types';
 import { Card } from './Card';
 
 interface Props {
@@ -13,11 +14,13 @@ interface Props {
   filtered: boolean; // 有筛选/搜索条件
   keywords: string[];
   highlight: RegExp | null;
+  researchByItem: Record<string, Task>;
+  onResearch?: (uid: string) => void;
   onLoadMore: () => void;
   onRetry: () => void;
 }
 
-export function Feed({ feedRef, entries, loading, done, error, filtered, keywords, highlight, onLoadMore, onRetry }: Props) {
+export function Feed({ feedRef, entries, loading, done, error, filtered, keywords, highlight, researchByItem, onResearch, onLoadMore, onRetry }: Props) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const onLoadMoreRef = useLatest(onLoadMore);
   const canAutoLoad = useLatest(!done && !error && entries.length > 0);
@@ -44,7 +47,15 @@ export function Feed({ feedRef, entries, loading, done, error, filtered, keyword
         {entries.map(({ item, live }) => (
           // key 告诉 React "这是同一条消息"。用 uid 而不是数组下标：
           // 新消息插到最前面时，其他卡片的 key 不变，React 只新建一张卡。
-          <Card key={item.uid} item={item} live={live} keywordHit={matchesKeyword(item, keywords)} highlight={highlight} />
+          <Card
+            key={item.uid}
+            item={item}
+            live={live}
+            keywordHit={matchesKeyword(item, keywords)}
+            highlight={highlight}
+            task={researchByItem[item.uid]}
+            onResearch={onResearch}
+          />
         ))}
       </div>
 

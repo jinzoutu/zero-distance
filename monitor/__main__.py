@@ -20,6 +20,8 @@ from .sources.rss import RssFeed
 from .sources.twitter import build_twitter_sources
 from .sources.x_api import XAuth, build_x_sources
 from .store import Store
+from .research import build_engine
+from .research.demo import DemoFeed, autoplay, scenario_items
 from .web import WebServer
 
 log = logging.getLogger("monitor")
@@ -75,9 +77,10 @@ def build_sources(cfg: dict, http: httpx.AsyncClient, store: Store) -> list[Sour
 
 class Pipeline:
     def __init__(self, cfg: dict, store: Store, analyzer: Analyzer | None, market: Market, raw_tg: Telegram,
-                 ai_tg: Telegram, web: WebServer | None):
+                 ai_tg: Telegram, web: WebServer | None, research=None):
         a = cfg.get("analysis") or {}
         self.web = web
+        self.research = research
         rf = cfg.get("raw_feed") or {}
         self.raw_enabled = rf.get("enabled", True)
         self.raw_kinds = set(rf.get("kinds") or ["tweet", "exchange", "news"])
@@ -137,6 +140,8 @@ class Pipeline:
                 continue
             if self.web:
                 self.web.broadcast(it)
+            if self.research:
+                self.research.maybe_auto(it)
             if self.raw_enabled and it.kind in self.raw_kinds:
                 self.raw_tg.push(format_raw(it))
             if self.analyzer:
@@ -159,7 +164,8 @@ async def housekeeping(store: Store) -> None:
 
 async def main_async(args: argparse.Namespace) -> None:
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8")) or {}
-    store = Store(os.environ.get("DB_PATH", "data/monitor.db"))
+    # 演示模式用单独的数据库，不污染真实数据
+    store = Store(os.environ.get("DB_PATH") or ("data/demo.db" if args.demo else "data/monitor.db"))
     async with httpx.AsyncClient(http2=False) as http:
         env = os.environ.get
         raw_tg = Telegram(http, env("TELEGRAM_RAW_BOT_TOKEN"), env("TELEGRAM_RAW_CHAT_ID"), label="消息快推")
@@ -187,13 +193,38 @@ async def main_async(args: argparse.Namespace) -> None:
             else:
                 log.warning("analysis.enabled=true 但没有 ANTHROPIC_API_KEY，AI 分析不启动")
 
-        sources = build_sources(cfg, http, store)
+        sources = [DemoFeed(http, store)] if args.demo else build_sources(cfg, http, store)
+
+        class Publisher:  # AI 研究员的推送出口：复用 Bot 2【AI 分析】
+            enabled = ai_tg.enabled
+
+            def __call__(self, text: str) -> bool:
+                if ai_tg.enabled:
+                    ai_tg.push(text)
+                return ai_tg.enabled
+
+        research = build_engine(cfg, store, Publisher())
         wcfg = cfg.get("web") or {}
         webserver = None
         if wcfg.get("enabled", True):
             webserver = WebServer(store, sources, wcfg.get("host", "0.0.0.0"), int(os.environ.get("WEB_PORT") or wcfg.get("port", 8080)),
                                   os.environ.get("WEB_PASSWORD"))
-        pipeline = Pipeline(cfg, store, analyzer, Market(http), raw_tg, ai_tg, webserver)
+        pipeline = Pipeline(cfg, store, analyzer, Market(http), raw_tg, ai_tg, webserver, research)
+        inbox: asyncio.Queue[Item] = asyncio.Queue()
+
+        def inject_demo(name: str) -> None:
+            related, trigger = scenario_items(name)
+            for it in related:  # 相关消息直接入库（搜集员会检索到），并推到资讯流
+                store.mark_seen(it.uid)
+                store.save_item(it)
+                if webserver:
+                    webserver.broadcast(it)
+            store.mark_seen(trigger.uid)
+            inbox.put_nowait(trigger)  # 触发消息走和真实消息完全一样的路径
+
+        if webserver:
+            webserver.research = research
+            webserver.inject_demo = inject_demo
         max_age = float(cfg.get("max_item_age_minutes", 120)) * 60
 
         log.info("starting %d sources: %s", len(sources), ", ".join(s.name for s in sources))
@@ -208,7 +239,6 @@ async def main_async(args: argparse.Namespace) -> None:
         if analyzer:
             await ai_tg.send(f"🟢 monitor-x 已启动（AI 分析）\n模型: {analyzer.model}\n推送阈值: ≥{pipeline.min_score} 分")
 
-        inbox: asyncio.Queue[Item] = asyncio.Queue()
         ai_queue: asyncio.Queue[Item] = asyncio.Queue()
         tasks = [asyncio.create_task(s.run(inbox, max_age)) for s in sources]
         tasks.append(asyncio.create_task(pipeline.dispatch(inbox, ai_queue)))
@@ -216,6 +246,10 @@ async def main_async(args: argparse.Namespace) -> None:
         if analyzer:
             tasks += [asyncio.create_task(pipeline.run(ai_queue)), asyncio.create_task(ai_tg.run())]
         tasks.append(asyncio.create_task(housekeeping(store)))
+        if research:
+            tasks.append(asyncio.create_task(research.run()))
+            if args.demo:
+                tasks.append(asyncio.create_task(autoplay(inject_demo)))
         await asyncio.gather(*tasks)
 
 
@@ -224,6 +258,8 @@ def main() -> None:
     ap.add_argument("--config", default=os.environ.get("CONFIG_PATH", "config.yaml"))
     ap.add_argument("--env", default=".env")
     ap.add_argument("--test-telegram", action="store_true", help="发送一条测试消息后退出")
+    ap.add_argument("--demo", action="store_true",
+                    help="演示模式：不连真实数据源，自动播放 AI 研究员的四个演示场景（不需要任何 API key）")
     args = ap.parse_args()
     load_env(args.env)
     logging.basicConfig(

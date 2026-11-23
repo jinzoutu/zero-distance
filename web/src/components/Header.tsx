@@ -1,6 +1,7 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import type { LiveState } from '../hooks/useLiveStream';
 import type { Kind } from '../types';
+import { LiveBadge } from './LiveBadge';
 
 export type PanelName = 'alert' | 'src' | null;
 
@@ -11,9 +12,9 @@ const TABS: { kind: Kind | ''; label: string }[] = [
   { kind: 'news', label: '新闻' },
 ];
 
-const LIVE_TEXT: Record<LiveState, string> = { connecting: '连接中', on: '实时', off: '已断开，重连中' };
 
 interface Props {
+  nav: ReactNode;
   live: LiveState;
   openPanel: PanelName;
   onTogglePanel: (p: Exclude<PanelName, null>) => void;
@@ -26,7 +27,7 @@ interface Props {
 }
 
 // 这是一个"受控"组件：自己不存状态，显示什么完全由 props 决定，用户操作通过回调告诉父组件。
-export function Header({ live, openPanel, onTogglePanel, srcSummary, kind, onKind, counts, query, onQuery }: Props) {
+export function Header({ nav, live, openPanel, onTogglePanel, srcSummary, kind, onKind, counts, query, onQuery }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const total = Object.values(counts).reduce((a, b) => a + (b || 0), 0);
 
@@ -34,12 +35,8 @@ export function Header({ live, openPanel, onTogglePanel, srcSummary, kind, onKin
     <header>
       <div className="wrap">
         <div className="bar">
-          <div className="brand">资讯流</div>
-          {/* role="status"：读屏软件会播报连接状态的变化 */}
-          <span className={'live ' + (live === 'connecting' ? '' : live)} role="status">
-            <span className="dot" aria-hidden="true" />
-            <span>{LIVE_TEXT[live]}</span>
-          </span>
+          {nav}
+          <LiveBadge live={live} />
           <div className="spacer" />
           <button
             className={'iconbtn' + (openPanel === 'alert' ? ' active' : '')}

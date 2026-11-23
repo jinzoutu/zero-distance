@@ -4,9 +4,31 @@
     {
       "name": "monitor",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "python", "-m", "monitor"],
-      "env": { "WEB_PORT": "8765" },
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "monitor"
+      ],
+      "env": {
+        "WEB_PORT": "8765"
+      },
       "port": 8765
+    },
+    {
+      "name": "monitor-demo",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "python",
+        "-m",
+        "monitor",
+        "--demo"
+      ],
+      "env": {
+        "WEB_PORT": "8766"
+      },
+      "port": 8766
     }
   ]
 }
