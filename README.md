@@ -9,7 +9,7 @@
 适合「有消息才下单」的事件驱动交易。
 
 ```
-推特 (twitterapi.io) ─┐              ┌─► 资讯页面（实时推送到浏览器）
+推特 (X 官方 API) ────┐              ┌─► 资讯页面（实时推送到浏览器）
 新闻 RSS ─────────────┼─► 去重/存库 ─┼─► Bot 1 消息快推（Telegram，立刻，原文）
 交易所上币/下架公告 ──┘              └─► Claude 打分 ─► ≥阈值 ─► Bot 2 AI 分析（暂时关闭）
 ```
@@ -52,7 +52,7 @@ Binance 宣布上线 XXX 现货交易
 
 | 类型 | 来源 | 频率 | 费用 |
 |---|---|---|---|
-| 推特 | `config.yaml` 里的账号列表（默认 23 个：交易所官方、CZ、马斯克、特朗普、快讯号、链上/安全号） | 30 秒 | twitterapi.io 按量 |
+| 推特 | `config.yaml` 里的账号列表（默认 23 个：交易所官方、CZ、马斯克、特朗普、快讯号、链上/安全号） | 30 秒 | X API 按量 |
 | 交易所 | Binance 新币上线 + 下架、OKX、Bybit 公告 | 15 秒 | 免费 |
 | 加密新闻 | CoinDesk、Cointelegraph、The Block、Decrypt、PANews（中文） | 60 秒 | 免费 |
 | 宏观/监管 | 美联储新闻稿、SEC 新闻稿 | 120 秒 | 免费 |
@@ -75,7 +75,10 @@ AI 只做信息分析，不替你下单，也不构成投资建议。
 ### 1. 准备 key
 
 1. **Claude**（AI 分析暂时关闭，可以先不弄）：https://console.anthropic.com/ → API Keys
-2. **twitterapi.io**：https://twitterapi.io 注册 → dashboard 拿 API key，充值（新号送约 $1 试用）
+2. **X API**：https://console.x.com 建一个 App，拿 **Bearer Token**，填到 `.env` 的 `X_BEARER_TOKEN`。
+   也可以填 `X_API_KEY` + `X_API_SECRET`（App 的 API Key 和 Secret），程序启动时会自动换成 Bearer Token。
+   用的是最近搜索接口（`GET /2/tweets/search/recent`），App 所在套餐要包含它。
+   旧的 twitterapi.io 仍然支持：没填 X 的 key、只填了 `TWITTERAPI_IO_KEY` 时会用它。
 3. **Telegram 机器人**（可选；不需要 Telegram 推送就跳过，只看网页）：
    - 找 [@BotFather](https://t.me/BotFather) 发两次 `/newbot`，建两个机器人（比如「快推」和「AI」），拿到两个 token
    - 给两个机器人各随便发一条消息
@@ -94,7 +97,7 @@ scp -r monitor-x root@你的服务器IP:/opt/
 ssh root@你的服务器IP
 cd /opt/monitor-x
 cp .env.example .env
-nano .env          # 必填：WEB_PASSWORD、TWITTERAPI_IO_KEY；可选：Telegram
+nano .env          # 必填：WEB_PASSWORD、X_BEARER_TOKEN；可选：Telegram
 
 # 先测一下两个 bot 能不能收到
 docker compose run --rm monitor uv run --no-sync python -m monitor --test-telegram
@@ -132,7 +135,7 @@ uv run python -m monitor
 
 | 项目 | 默认配置下大约 | 怎么调 |
 |---|---|---|
-| twitterapi.io | 约 $27/月（2 组账号 × 每 30 秒一次；每次请求最少 $0.00015，推文 $0.15/千条） | 调大 `twitter.interval_seconds` 或 `group_size` |
+| X API | 按读取的推文量计费，以 developer console 的实际账单为准（默认 2 组账号 × 每 30 秒一次） | 调大 `twitter.interval_seconds` 或 `group_size` |
 | Claude（AI 分析关闭时为 $0） | 开启后 Opus 5.5 约 $100–200/月（每天约 700 条消息） | `.env` 里设 `CLAUDE_MODEL` |
 | Claude Sonnet 5.5 | 约为 Opus 的一半 | `CLAUDE_MODEL=claude-sonnet-5-5` |
 | Claude Haiku 5.5 | 约 $5/月 | `CLAUDE_MODEL=claude-haiku-5-5` |
@@ -146,7 +149,7 @@ uv run python -m monitor
 - 推得快不快主要看轮询间隔：推特 `twitter.interval_seconds`（默认 30 秒，调到 15 秒成本翻倍）、交易所 `exchanges.interval_seconds`（默认 15 秒，免费）。
 - `analysis.alert_min_score`：默认 6。推送太多就调到 7，怕漏就调到 5。
 - `analysis.effort`：`low` 最快（几秒出结果）；`medium` 分析更深但更慢更贵。
-- `twitter.searches`：用 twitterapi.io 高级搜索语法加关键词监控，例如 `'"will list" (binance OR upbit) min_faves:50'`。
+- `twitter.searches`：用 X API v2 搜索语法加关键词监控，例如 `'"will list" (binance OR upbit) -is:reply'`。单条查询最长 512 个字符，账号分组时会自动拆开。
 - `twitter.exclude_replies`：默认不看回复。CZ、马斯克有时在回复里放消息，想要可以改成 `false`（量会变大）。
 
 ## 目录结构
@@ -160,13 +163,27 @@ monitor/
   notifier.py       Telegram 推送格式
   store.py          SQLite 去重 + 消息历史 + 分析记录
   web.py            资讯页面后端（历史接口 + 实时推送 + 密码）
-  static/index.html 资讯页面
+  static/           资讯页面的构建产物（由 web/ 生成，不要手改）
+web/                资讯页面源码（React + TypeScript + Vite），见 web/README.md
 config.yaml         账号、新闻源、阈值
 ```
 
+## 改资讯页面（前端开发）
+
+页面源码在 `web/`，用 React 写。构建产物已经放在 `monitor/static/` 里，所以**只跑后端不需要装 Node**；改页面时才需要：
+
+```bash
+cd web
+npm install
+npm run dev        # 打开 http://localhost:5173 ，改代码立即生效；/api 自动转发给 8080 的后端
+npm run build      # 改完后构建，产物写进 ../monitor/static
+```
+
+后端不在 8080 时：`MONITOR_BACKEND=http://localhost:8765 npm run dev`。Docker 部署会在镜像里自动构建前端，不用手动 build。
+
 ## 已知限制 / 后续可以加的
 
-- 推特是轮询（默认 30 秒延迟以内）。要秒级可以换 twitterapi.io 的 WebSocket 推送（Twitter Stream），需另外开通。
+- 推特是轮询（默认 30 秒延迟以内）。要秒级可以换 X API 的 filtered stream（`/2/tweets/search/stream`），需要套餐支持。
 - 律动 BlockBeats、金色财经快讯、Upbit 公告的接口在测试环境连不上，没有默认加入；在亚洲服务器上可以再试。
 - 下一步可以加：Telegram 指令（/mute、调阈值）、每日复盘（推送过的消息之后币价涨跌了多少，用来校准打分）、每日复盘。
 

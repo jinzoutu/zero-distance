@@ -18,6 +18,7 @@ from .sources.base import Source
 from .sources.exchanges import BinanceAnnouncements, BybitAnnouncements, OkxAnnouncements
 from .sources.rss import RssFeed
 from .sources.twitter import build_twitter_sources
+from .sources.x_api import XAuth, build_x_sources
 from .store import Store
 from .web import WebServer
 
@@ -41,11 +42,20 @@ def build_sources(cfg: dict, http: httpx.AsyncClient, store: Store) -> list[Sour
     sources: list[Source] = []
 
     tw = cfg.get("twitter") or {}
-    tw_key = os.environ.get("TWITTERAPI_IO_KEY", "")
-    if tw.get("enabled", True) and tw_key:
+    env = os.environ.get
+    x_bearer, x_key, x_secret = env("X_BEARER_TOKEN", ""), env("X_API_KEY", ""), env("X_API_SECRET", "")
+    tw_key = env("TWITTERAPI_IO_KEY", "")
+    if not tw.get("enabled", True):
+        pass
+    elif x_bearer or (x_key and x_secret):
+        # 首选 X 官方 API（app-only 认证）
+        sources += build_x_sources(http, store, XAuth(x_bearer, x_key, x_secret), tw)
+        log.info("推特：使用 X 官方 API")
+    elif tw_key:
         sources += build_twitter_sources(http, store, tw_key, tw)
-    elif tw.get("enabled", True):
-        log.warning("TWITTERAPI_IO_KEY 未设置，跳过推特监控")
+        log.info("推特：使用 twitterapi.io")
+    else:
+        log.warning("没有设置 X_BEARER_TOKEN（或 X_API_KEY + X_API_SECRET），跳过推特监控")
 
     news = cfg.get("news") or {}
     for f in news.get("feeds") or []:

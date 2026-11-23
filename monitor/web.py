@@ -108,12 +108,22 @@ class WebServer:
             self.clients.discard(q)
         return resp
 
+    @staticmethod
+    async def _cache_assets(request: web.Request, response: web.StreamResponse) -> None:
+        if request.path.startswith("/assets/") and response.status == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+
     async def start(self) -> None:
         app = web.Application(middlewares=[self.auth])
         app.router.add_get("/", self.index)
         app.router.add_get("/api/items", self.items)
         app.router.add_get("/api/status", self.status)
         app.router.add_get("/api/stream", self.stream)
+        # React 构建产物（web/ 目录 npm run build 生成）。文件名带内容哈希，可以放心长期缓存。
+        assets = STATIC / "assets"
+        if assets.is_dir():
+            app.router.add_static("/assets", assets)
+            app.on_response_prepare.append(self._cache_assets)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         await web.TCPSite(runner, self.host, self.port).start()

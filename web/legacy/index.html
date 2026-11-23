@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>资讯流</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2322c55e'/><path d='M7 20l6-6 4 4 8-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<style>
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --surface-2: #f0f2f5; --border: #e3e6ea;
+  --text: #15191e; --muted: #6b7380; --faint: #9aa1ab;
+  --accent: #16a34a; --danger: #dc2626; --warn: #d97706;
+  --tweet: #0284c7; --exchange: #d97706; --news: #7c3aed;
+  --kw-bg: #fef3c7; --kw-border: #f59e0b; --mark: #fde68a;
+  --flash: rgba(34,197,94,.14);
+  --shadow: 0 1px 2px rgba(16,24,40,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0e12; --surface: #13171d; --surface-2: #1a1f27; --border: #242a33;
+    --text: #e6e9ee; --muted: #8b94a3; --faint: #5c6573;
+    --accent: #22c55e; --danger: #f05252; --warn: #f59e0b;
+    --tweet: #38bdf8; --exchange: #fbbf24; --news: #a78bfa;
+    --kw-bg: #2a2310; --kw-border: #d4a017; --mark: #5c4a12;
+    --flash: rgba(34,197,94,.12);
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b0e12; --surface: #13171d; --surface-2: #1a1f27; --border: #242a33;
+  --text: #e6e9ee; --muted: #8b94a3; --faint: #5c6573;
+  --accent: #22c55e; --danger: #f05252; --warn: #f59e0b;
+  --tweet: #38bdf8; --exchange: #fbbf24; --news: #a78bfa;
+  --kw-bg: #2a2310; --kw-border: #d4a017; --mark: #5c4a12;
+  --flash: rgba(34,197,94,.12);
+  --shadow: none;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+}
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+.wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+
+/* header */
+header { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+.bar { display: flex; align-items: center; gap: 12px; padding: 12px 0 10px; }
+.brand { font-weight: 700; font-size: 17px; letter-spacing: .2px; white-space: nowrap; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.live.on .dot { background: var(--accent); box-shadow: 0 0 0 0 var(--accent); animation: pulse 2s infinite; }
+.live.off .dot { background: var(--danger); }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.spacer { flex: 1; }
+.iconbtn { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.iconbtn:hover { border-color: var(--muted); }
+.iconbtn.active { border-color: var(--accent); color: var(--accent); }
+
+.filters { display: flex; gap: 8px; align-items: center; padding-bottom: 10px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 4px; background: var(--surface-2); border-radius: 9px; padding: 3px; }
+.tab { border: 0; background: transparent; border-radius: 7px; padding: 4px 11px; font-size: 13.5px; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.tab.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 600; }
+.tab .n { font-size: 11.5px; color: var(--faint); margin-left: 3px; font-variant-numeric: tabular-nums; }
+.search { flex: 1; min-width: 160px; position: relative; }
+.search input { width: 100%; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 6px 30px 6px 11px; font: inherit; font-size: 14px; outline: none; }
+.search input:focus { border-color: var(--muted); }
+.search .clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 16px; display: none; }
+
+/* panels */
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin: 12px 0 0; display: none; }
+.panel.open { display: block; }
+.panel h3 { margin: 0 0 10px; font-size: 14px; }
+.panel label { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 8px 0; cursor: pointer; }
+.panel .hint { font-size: 12.5px; color: var(--muted); margin: 4px 0 0; }
+.panel textarea { width: 100%; min-height: 56px; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; resize: vertical; }
+.srcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; font-size: 13px; }
+.src { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.src .dot { flex: none; }
+.src.ok .dot { background: var(--accent); }
+.src.err .dot { background: var(--danger); }
+.src .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src .meta { color: var(--faint); margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.src-err { font-size: 12px; color: var(--danger); grid-column: 1 / -1; margin: -2px 0 2px 15px; word-break: break-all; }
+
+/* feed */
+main { padding: 12px 0 60px; }
+.feed { display: flex; flex-direction: column; gap: 8px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px 10px; box-shadow: var(--shadow); border-left: 3px solid var(--border); }
+.card.k-tweet { border-left-color: var(--tweet); }
+.card.k-exchange { border-left-color: var(--exchange); }
+.card.k-news { border-left-color: var(--news); }
+.card.kw { background: var(--kw-bg); border-color: var(--kw-border); border-left-color: var(--kw-border); }
+.card.new { animation: flash 2.5s ease-out; }
+@keyframes flash { from { background: var(--flash); } }
+.head { display: flex; align-items: baseline; gap: 7px; min-width: 0; font-size: 13.5px; }
+.kind { font-size: 11.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; white-space: nowrap; flex: none; }
+.kind.tweet { color: var(--tweet); background: color-mix(in srgb, var(--tweet) 13%, transparent); }
+.kind.exchange { color: var(--exchange); background: color-mix(in srgb, var(--exchange) 15%, transparent); }
+.kind.news { color: var(--news); background: color-mix(in srgb, var(--news) 13%, transparent); }
+.tag { font-size: 11.5px; font-weight: 700; padding: 1px 6px; border-radius: 5px; color: #fff; flex: none; }
+.tag.list { background: var(--accent); }
+.tag.delist { background: var(--danger); }
+.tag.perp { background: var(--warn); }
+.src-name { font-weight: 650; white-space: nowrap; }
+.note { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.time { margin-left: auto; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+.time.fresh { color: var(--accent); font-weight: 600; }
+.text { margin: 5px 0 0; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
+.text a { color: var(--tweet); text-decoration: none; }
+.text a:hover { text-decoration: underline; }
+.text .cash { color: var(--exchange); font-weight: 600; }
+.text mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+.foot { display: flex; gap: 12px; align-items: center; margin-top: 6px; font-size: 12.5px; color: var(--faint); }
+.foot a { color: var(--muted); text-decoration: none; margin-left: auto; white-space: nowrap; }
+.foot a:hover { color: var(--text); }
+
+.more { display: block; margin: 16px auto 0; }
+.empty { text-align: center; color: var(--muted); padding: 60px 0; font-size: 14px; }
+.newpill { position: fixed; left: 50%; transform: translateX(-50%); top: 118px; z-index: 30; background: var(--accent); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; display: none; }
+
+@media (max-width: 560px) {
+  body { font-size: 14.5px; }
+  .brand { font-size: 16px; }
+  .bar { gap: 8px; }
+  .iconbtn { padding: 5px 8px; }
+  .hide-sm { display: none; }
+  .tabs { width: 100%; }
+  .tab { flex: 1; padding: 5px 4px; }
+  .note { display: none; }
+  .newpill { top: 150px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="bar">
+      <div class="brand">资讯流</div>
+      <span id="live" class="live"><span class="dot"></span><span id="liveText">连接中</span></span>
+      <div class="spacer"></div>
+      <button id="btnAlert" class="iconbtn" title="提醒设置">🔔 <span class="hide-sm">提醒</span></button>
+      <button id="btnSrc" class="iconbtn" title="数据源状态">📡 <span id="srcSummary">数据源</span></button>
+    </div>
+    <div class="filters">
+      <div class="tabs" id="tabs">
+        <button class="tab on" data-kind="">全部<span class="n" data-n=""></span></button>
+        <button class="tab" data-kind="tweet">推特<span class="n" data-n="tweet"></span></button>
+        <button class="tab" data-kind="exchange">交易所<span class="n" data-n="exchange"></span></button>
+        <button class="tab" data-kind="news">新闻<span class="n" data-n="news"></span></button>
+      </div>
+      <div class="search">
+        <input id="q" type="search" placeholder="搜索：币种、关键词、账号…" autocomplete="off">
+        <button class="clear" id="qClear" aria-label="清除">×</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <section class="panel" id="alertPanel">
+    <h3>提醒设置</h3>
+    <textarea id="kw" placeholder="提醒关键词，用逗号或换行分隔，例如：binance will list, upbit, 上线, hack, SOL"></textarea>
+    <p class="hint">命中关键词的消息会高亮显示，并按下面的方式提醒。设置只保存在这台设备的浏览器里。</p>
+    <label><input type="checkbox" id="optSound"> 声音提醒</label>
+    <label><input type="checkbox" id="optExchange"> 交易所公告（上币/下架）也提醒</label>
+    <label><input type="checkbox" id="optNotify"> 桌面通知</label>
+    <p class="hint" id="notifyHint"></p>
+  </section>
+  <section class="panel" id="srcPanel">
+    <h3>数据源状态</h3>
+    <div class="srcs" id="srcs"></div>
+  </section>
+</div>
+
+<button class="newpill" id="newPill">↑ 0 条新消息</button>
+
+<main class="wrap">
+  <div class="feed" id="feed"></div>
+  <div class="empty" id="empty" hidden>暂无消息</div>
+  <button class="iconbtn more" id="more" hidden>加载更多</button>
+</main>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('mx.' + k); return v === null ? d : v; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('mx.' + k, v); } catch {} },
+  };
+
+  const KIND_LABEL = { tweet: '推特', exchange: '交易所', news: '新闻' };
+  const state = {
+    kind: '', q: '', oldest: null, loading: false, done: false,
+    uids: new Set(), unseenAbove: 0, unreadHidden: 0,
+    keywords: [], sound: store.get('sound', '1') === '1', exchangeAlert: store.get('exAlert', '1') === '1',
+    notify: store.get('notify', '0') === '1', today: {},
+  };
+  const baseTitle = document.title;
+
+  // ---------- helpers ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  function ago(ts) {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 60) return Math.floor(s) + '秒前';
+    if (s < 3600) return Math.floor(s / 60) + '分钟前';
+    if (s < 86400) return Math.floor(s / 3600) + '小时前';
+    const d = new Date(ts * 1000);
+    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  const clock = (ts) => new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false });
+
+  function parseKeywords(s) {
+    return s.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+  }
+  function kwRegex() {
+    const words = [...state.keywords, ...(state.q ? [state.q] : [])];
+    return words.length ? new RegExp('(' + words.map(reEsc).join('|') + ')', 'gi') : null;
+  }
+  function matchesKeyword(it) {
+    if (!state.keywords.length) return false;
+    const hay = (it.text + ' ' + it.source + ' ' + (it.author || '')).toLowerCase();
+    return state.keywords.some((k) => hay.includes(k.toLowerCase()));
+  }
+
+  function renderText(text) {
+    const re = kwRegex();
+    const urlRe = /(https?:\/\/[^\s<>"']+)/g;
+    return String(text).split(urlRe).map((part, i) => {
+      if (i % 2 === 1) {
+        const shown = part.replace(/^https?:\/\/(www\.)?/, '');
+        return `<a href="${esc(part)}" target="_blank" rel="noopener noreferrer">${esc(shown.length > 48 ? shown.slice(0, 48) + '…' : shown)}</a>`;
+      }
+      let h = esc(part);
+      h = h.replace(/(^|[^\w&])(\$[A-Za-z][A-Za-z0-9]{1,9})\b/g, '$1<span class="cash">$2</span>');
+      if (re) h = h.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, txt) => tag ? tag : txt.replace(re, '<mark>$1</mark>'));
+      return h;
+    }).join('');
+  }
+
+  function exchangeTag(it) {
+    if (it.kind !== 'exchange') return '';
+    const s = (it.source + ' ' + it.text).toLowerCase();
+    if (/下架|delist|removal of spot|will remove/.test(s)) return '<span class="tag delist">下架</span>';
+    if (/futures|perpetual|合约/.test(s)) return '<span class="tag perp">合约</span>';
+    if (/新币上线|will list|listing|上线|new listings|launchpool|to list/.test(s)) return '<span class="tag list">上币</span>';
+    return '';
+  }
+
+  function cardHTML(it) {
+    const stats = it.stats ? `<span>${esc(it.stats)}</span>` : '';
+    const link = it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">原文 ↗</a>` : '';
+    return `
+      <div class="head">
+        <span class="kind ${esc(it.kind)}">${KIND_LABEL[it.kind] || esc(it.kind)}</span>
+        ${exchangeTag(it)}
+        <span class="src-name">${esc(it.source)}</span>
+        ${it.note ? `<span class="note">${esc(it.note)}</span>` : ''}
+        <span class="time${Date.now() / 1000 - it.published < 300 ? ' fresh' : ''}" data-ts="${it.published}" title="${esc(clock(it.published))}">${ago(it.published)}</span>
+      </div>
+      <div class="text">${renderText(it.text)}</div>
+      ${stats || link ? `<div class="foot">${stats}${link}</div>` : ''}`;
+  }
+
+  function makeCard(it, isNew) {
+    const el = document.createElement('article');
+    el.className = `card k-${it.kind}` + (matchesKeyword(it) ? ' kw' : '') + (isNew ? ' new' : '');
+    el.dataset.uid = it.uid;
+    el.dataset.ts = it.published;
+    el.innerHTML = cardHTML(it);
+    el._item = it;
+    return el;
+  }
+
+  function passesFilter(it) {
+    if (state.kind && it.kind !== state.kind) return false;
+    if (state.q) {
+      const q = state.q.toLowerCase();
+      if (!(it.text + ' ' + it.source + ' ' + (it.author || '')).toLowerCase().includes(q)) return false;
+    }
+    return true;
+  }
+
+  // ---------- history ----------
+  async function load(reset) {
+    if (state.loading) return;
+    state.loading = true;
+    if (reset) { state.oldest = null; state.done = false; state.uids.clear(); $('#feed').innerHTML = ''; hidePill(); }
+    const params = new URLSearchParams({ limit: '50' });
+    if (state.kind) params.set('kind', state.kind);
+    if (state.q) params.set('q', state.q);
+    if (state.oldest) params.set('before', state.oldest);
+    try {
+      const r = await fetch('/api/items?' + params);
+      const rows = await r.json();
+      const frag = document.createDocumentFragment();
+      for (const it of rows) {
+        if (state.uids.has(it.uid)) continue;
+        state.uids.add(it.uid);
+        frag.appendChild(makeCard(it, false));
+      }
+      $('#feed').appendChild(frag);
+      if (rows.length) state.oldest = rows[rows.length - 1].published;
+      state.done = rows.length < 50;
+    } catch (e) {
+      console.error(e);
+    } finally {
+      state.loading = false;
+      $('#more').hidden = state.done;
+      $('#empty').hidden = $('#feed').children.length > 0;
+    }
+  }
+
+  // ---------- live ----------
+  function insertLive(it) {
+    if (state.uids.has(it.uid)) return;
+    state.today[it.kind] = (state.today[it.kind] || 0) + 1;
+    renderCounts();
+    const hit = matchesKeyword(it);
+    if (hit || (state.exchangeAlert && it.kind === 'exchange')) alertFor(it, hit);
+    if (document.hidden) { state.unreadHidden++; document.title = `(${state.unreadHidden}) ${baseTitle}`; }
+    if (!passesFilter(it)) return;
+    state.uids.add(it.uid);
+
+    const feed = $('#feed');
+    const el = makeCard(it, true);
+    // keep newest first: find first card older than this one
+    let before = feed.firstElementChild;
+    while (before && Number(before.dataset.ts) > it.published) before = before.nextElementSibling;
+    const reading = window.scrollY > 140;
+    feed.insertBefore(el, before);
+    $('#empty').hidden = true;
+    if (reading && el.getBoundingClientRect().top < 0) {
+      window.scrollBy(0, el.offsetHeight + 8);   // don't push what the user is reading
+      state.unseenAbove++;
+      showPill();
+    }
+  }
+
+  function showPill() { const p = $('#newPill'); p.textContent = `↑ ${state.unseenAbove} 条新消息`; p.style.display = 'block'; }
+  function hidePill() { state.unseenAbove = 0; $('#newPill').style.display = 'none'; }
+  $('#newPill').onclick = () => { window.scrollTo({ top: 0, behavior: 'smooth' }); hidePill(); };
+  window.addEventListener('scroll', () => { if (window.scrollY < 60 && state.unseenAbove) hidePill(); }, { passive: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { state.unreadHidden = 0; document.title = baseTitle; } });
+
+  let es, retryTimer;
+  function connect() {
+    clearTimeout(retryTimer);
+    es = new EventSource('/api/stream');
+    es.onopen = () => setLive(true);
+    es.onmessage = (ev) => { try { insertLive(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
+    es.onerror = () => {
+      setLive(false);
+      if (es.readyState === EventSource.CLOSED) retryTimer = setTimeout(connect, 5000);
+    };
+  }
+  let wasOff = false;
+  function setLive(on) {
+    $('#live').className = 'live ' + (on ? 'on' : 'off');
+    $('#liveText').textContent = on ? '实时' : '已断开，重连中';
+    if (on && wasOff) load(true);   // fill anything missed while disconnected
+    wasOff = !on;
+  }
+
+  // ---------- alerts ----------
+  let audioCtx;
+  function beep(urgent) {
+    if (!state.sound) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const notes = urgent ? [880, 1175, 1568] : [988, 1319];
+      notes.forEach((f, i) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        const t = audioCtx.currentTime + i * 0.13;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+        o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.13);
+      });
+    } catch {}
+  }
+  function alertFor(it, hit) {
+    beep(it.kind === 'exchange');
+    if (state.notify && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
+      try {
+        const n = new Notification(`${hit ? '🔔 ' : ''}${it.source}`, { body: it.text.slice(0, 180), tag: it.uid });
+        n.onclick = () => { window.focus(); n.close(); };
+      } catch {}
+    }
+  }
+
+  // ---------- settings ----------
+  const kwBox = $('#kw');
+  kwBox.value = store.get('kw', '');
+  state.keywords = parseKeywords(kwBox.value);
+  let kwTimer;
+  kwBox.addEventListener('input', () => {
+    clearTimeout(kwTimer);
+    kwTimer = setTimeout(() => {
+      store.set('kw', kwBox.value);
+      state.keywords = parseKeywords(kwBox.value);
+      for (const el of document.querySelectorAll('.card')) {
+        el.classList.toggle('kw', matchesKeyword(el._item));
+        el.querySelector('.text').innerHTML = renderText(el._item.text);
+      }
+    }, 300);
+  });
+  const optSound = $('#optSound'), optEx = $('#optExchange'), optNotify = $('#optNotify');
+  optSound.checked = state.sound; optEx.checked = state.exchangeAlert; optNotify.checked = state.notify;
+  optSound.onchange = () => { state.sound = optSound.checked; store.set('sound', state.sound ? '1' : '0'); if (state.sound) beep(false); };
+  optEx.onchange = () => { state.exchangeAlert = optEx.checked; store.set('exAlert', state.exchangeAlert ? '1' : '0'); };
+  if (!('Notification' in window) || !window.isSecureContext) {
+    optNotify.disabled = true; optNotify.checked = false; state.notify = false;
+    $('#notifyHint').textContent = '桌面通知需要 HTTPS 访问（见 README）。声音提醒不受影响。';
+  }
+  optNotify.onchange = async () => {
+    if (optNotify.checked && Notification.permission !== 'granted') {
+      const p = await Notification.requestPermission();
+      if (p !== 'granted') optNotify.checked = false;
+    }
+    state.notify = optNotify.checked; store.set('notify', state.notify ? '1' : '0');
+  };
+  function togglePanel(btn, panel) {
+    const open = !$(panel).classList.contains('open');
+    document.querySelectorAll('.panel').forEach((p) => p.classList.remove('open'));
+    document.querySelectorAll('.bar .iconbtn').forEach((b) => b.classList.remove('active'));
+    if (open) { $(panel).classList.add('open'); $(btn).classList.add('active'); }
+    if (open && panel === '#srcPanel') loadStatus();
+  }
+  $('#btnAlert').onclick = () => togglePanel('#btnAlert', '#alertPanel');
+  $('#btnSrc').onclick = () => togglePanel('#btnSrc', '#srcPanel');
+
+  // ---------- filters ----------
+  $('#tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.tab'); if (!b) return;
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
+    state.kind = b.dataset.kind;
+    load(true);
+  });
+  const qBox = $('#q');
+  let qTimer;
+  qBox.addEventListener('input', () => {
+    $('#qClear').style.display = qBox.value ? 'block' : 'none';
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { state.q = qBox.value.trim(); load(true); }, 350);
+  });
+  $('#qClear').onclick = () => { qBox.value = ''; $('#qClear').style.display = 'none'; state.q = ''; load(true); qBox.focus(); };
+  $('#more').onclick = () => load(false);
+  new IntersectionObserver((es) => { if (es[0].isIntersecting && !state.done && $('#feed').children.length) load(false); }, { rootMargin: '400px' }).observe($('#more'));
+
+  // ---------- status ----------
+  function renderCounts() {
+    const t = state.today, total = Object.values(t).reduce((a, b) => a + b, 0);
+    document.querySelectorAll('[data-n]').forEach((el) => {
+      const n = el.dataset.n ? (t[el.dataset.n] || 0) : total;
+      el.textContent = n ? n : '';
+      el.title = '今日';
+    });
+  }
+  const SRC_LABEL = (n) => n.replace(/^rss:/, '').replace(/^twitter-accounts-/, '推特账号组 ').replace(/^twitter-search-/, '推特搜索 ')
+    .replace('binance-48', 'Binance 新币上线').replace('binance-161', 'Binance 下架').replace(/^okx$/, 'OKX 公告').replace(/^bybit$/, 'Bybit 公告');
+  async function loadStatus() {
+    try {
+      const s = await (await fetch('/api/status')).json();
+      state.today = s.today || {};
+      renderCounts();
+      let ok = 0;
+      const html = s.sources.map((x) => {
+        const good = x.last_ok && !x.error;
+        if (good) ok++;
+        const meta = x.last_ok ? `${ago(x.last_ok)}更新` : '等待中';
+        return `<div class="src ${good ? 'ok' : x.error ? 'err' : ''}"><span class="dot"></span><span class="nm">${esc(SRC_LABEL(x.name))}</span><span class="meta">${meta}</span></div>`
+          + (x.error ? `<div class="src-err">${esc(x.error)}</div>` : '');
+      }).join('');
+      $('#srcs').innerHTML = html || '<div class="hint">没有数据源</div>';
+      $('#srcSummary').textContent = `${ok}/${s.sources.length}`;
+    } catch (e) { console.error(e); }
+  }
+
+  setInterval(() => {
+    const now = Date.now() / 1000;
+    document.querySelectorAll('.time[data-ts]').forEach((el) => {
+      const ts = Number(el.dataset.ts);
+      el.textContent = ago(ts);
+      el.classList.toggle('fresh', now - ts < 300);
+    });
+  }, 5000);
+  setInterval(loadStatus, 30000);
+
+  load(true);
+  loadStatus();
+  connect();
+})();
+</script>
+</body>
+</html>

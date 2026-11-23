@@ -64,9 +64,9 @@ twitter:
     - { handle: whale_alert, note: "大额转账提醒（多为噪音，转入交易所才值得关注）" }
     - { handle: PeckShieldAlert, note: "安全公司，黑客/漏洞警报" }
     - { handle: zachxbt, note: "链上侦探，黑客/诈骗调查" }
-  # 可选：关键词搜索（twitterapi.io 高级搜索语法），例如捕捉上币传闻
+  # 可选：关键词搜索（X API v2 搜索语法，见 docs.x.com 的 "Build a query"），例如捕捉上币传闻
   searches: []
-  #  - { query: '"will list" (binance OR coinbase OR upbit) -filter:replies min_faves:50', interval_seconds: 60 }
+  #  - { query: '"will list" (binance OR coinbase OR upbit) -is:reply -is:retweet', interval_seconds: 60 }
 
 news:
   interval_seconds: 60
