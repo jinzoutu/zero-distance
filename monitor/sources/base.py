@@ -12,7 +12,7 @@ from ..store import Store
 
 log = logging.getLogger(__name__)
 
-UA = "Mozilla/5.0 (compatible; monitor-x/0.1)"
+UA = "Mozilla/5.0 (compatible; zero-distance/0.1)"
 
 
 class SourceError(Exception):

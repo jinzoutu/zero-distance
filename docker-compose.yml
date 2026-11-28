@@ -1,7 +1,7 @@
 services:
   monitor:
     build: .
-    container_name: monitor-x
+    container_name: zero-distance
     restart: unless-stopped
     env_file: .env
     ports:

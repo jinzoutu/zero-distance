@@ -1,4 +1,4 @@
-# monitor-x
+# zero-distance · 资讯零距离
 
 > 给「有消息才下单」的交易员做的实时资讯监控：推特、交易所公告、新闻汇成一条信息流，重要消息由一组 AI agent 自动研究、核查，**拿不准的时候停下来问人**。
 
@@ -145,10 +145,10 @@ npm run build      # 产物写进 ../monitor/static
 curl -fsSL https://get.docker.com | sh
 
 # 把这个项目目录传到服务器，例如
-scp -r monitor-x root@你的服务器IP:/opt/
+scp -r zero-distance root@你的服务器IP:/opt/
 
 ssh root@你的服务器IP
-cd /opt/monitor-x
+cd /opt/zero-distance
 cp .env.example .env
 nano .env          # 必填：WEB_PASSWORD、X_BEARER_TOKEN；可选：Telegram
 

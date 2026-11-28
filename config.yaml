@@ -1,4 +1,4 @@
-# monitor-x 配置。改完重启生效（docker compose restart）。
+# zero-distance 配置。改完重启生效（docker compose restart）。
 # 密钥类（API key / token）放在 .env，不要写在这里。
 
 # 超过这个时间的条目直接忽略（旧闻没有交易价值）

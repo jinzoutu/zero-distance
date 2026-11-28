@@ -1,5 +1,5 @@
 [project]
-name = "monitor-x"
+name = "zero-distance"
 version = "0.1.0"
 description = "Twitter + news + AI signal monitor for crypto trading"
 readme = "README.md"

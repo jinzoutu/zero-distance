@@ -53,7 +53,7 @@ class WebServer:
                     ok = False
             if not ok:
                 return web.Response(
-                    status=401, text="需要密码", headers={"WWW-Authenticate": 'Basic realm="monitor-x", charset="UTF-8"'}
+                    status=401, text="需要密码", headers={"WWW-Authenticate": 'Basic realm="zero-distance", charset="UTF-8"'}
                 )
         return await handler(request)
 

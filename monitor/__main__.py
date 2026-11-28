@@ -178,7 +178,7 @@ async def main_async(args: argparse.Namespace) -> None:
         if args.test_telegram:
             for t, name in ((raw_tg, "消息快推"), (ai_tg, "AI 分析")):
                 if t.enabled:
-                    await t.send(f"✅ monitor-x【{name}】bot 测试成功")
+                    await t.send(f"✅ zero-distance【{name}】bot 测试成功")
                     print(f"已向【{name}】bot 发送测试消息，请检查 Telegram")
                 else:
                     print(f"【{name}】bot 未配置（.env 里没有 token / chat id），跳过")
@@ -235,9 +235,9 @@ async def main_async(args: argparse.Namespace) -> None:
             await webserver.start()
             if not webserver.password:
                 log.warning("没有设置 WEB_PASSWORD，任何人知道地址都能打开资讯页面")
-        await raw_tg.send(f"🟢 monitor-x 已启动（消息快推）\n数据源: {len(sources)} 个，新消息到达即推送")
+        await raw_tg.send(f"🟢 zero-distance 已启动（消息快推）\n数据源: {len(sources)} 个，新消息到达即推送")
         if analyzer:
-            await ai_tg.send(f"🟢 monitor-x 已启动（AI 分析）\n模型: {analyzer.model}\n推送阈值: ≥{pipeline.min_score} 分")
+            await ai_tg.send(f"🟢 zero-distance 已启动（AI 分析）\n模型: {analyzer.model}\n推送阈值: ≥{pipeline.min_score} 分")
 
         ai_queue: asyncio.Queue[Item] = asyncio.Queue()
         tasks = [asyncio.create_task(s.run(inbox, max_age)) for s in sources]
