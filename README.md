@@ -1,95 +1,127 @@
 # monitor-x
 
-推特 + 新闻 + 交易所公告实时监控，三种看法：
+> 给「有消息才下单」的交易员做的实时资讯监控：推特、交易所公告、新闻汇成一条信息流，重要消息由一组 AI agent 自动研究、核查，**拿不准的时候停下来问人**。
 
-- **资讯页面**（网页）：所有消息按时间实时滚动，可以按类型筛选、搜索，关键词命中会高亮 + 声音提醒。手机电脑都能看。
-- **Bot 1【消息快推】**（Telegram，可选）：新消息一到就原样推给你。
-- **Bot 2【AI 分析】**（Telegram，**暂时关闭**）：Claude 给每条消息打「交易价值分」，只推高分、去重后的。
+![AI 研究员：多 agent 流水线 + 人工审批](docs/screenshots/research.png)
 
-适合「有消息才下单」的事件驱动交易。
+这个项目想回答一个交互设计问题：**当 AI agent 替你做多步任务时，人怎么看懂它在干什么、在什么时候介入、出错了怎么办？**
+所以它的重点不只是「能跑」，而是把 agent 的每一步、每次重试、每个失败都摊开在界面上，并且只在真正需要判断的地方打扰人。
+
+不需要任何 API key，一条命令就能看到完整演示（见[快速开始](#快速开始)）。
+
+## 功能
+
+**资讯流**（网页，手机电脑都能用）
+
+- 推特（X 官方 API）、Binance / OKX / Bybit 公告、加密新闻和宏观 RSS 汇成一条时间线，通过 SSE 实时推送，不用刷新
+- 往下翻看时不会被新消息顶走，顶部提示「↑ N 条新消息」
+- 按类型筛选、全文搜索历史；交易所公告自动标「上币 / 下架 / 合约」
+- 关键词提醒：命中高亮 + 声音；每个数据源的健康状态一目了然，出错的标红并写明原因
+
+**AI 研究员**（多 agent 流水线）
+
+- 重要消息自动启动研究：**搜集员 → 核查员 → 分析师 → 主笔 → 审批闸门 → 推送员**，每一步的输入、推理和耗时都在时间线上
+- **人工审批**：证据冲突、置信度不足或 P0 优先级时暂停，给出具体选项（仅存档 / 稍后重新核查 / 仍然推送），可以改简报，确认后 5 秒内可撤销；超时按安全默认「不推送」
+- **可见的失败**：限流、超时自动重试并显示每次重试；不可重试的错误（如认证失败）告诉你原因和下一步（重试这一步 / 跳过 / 取消），已完成的步骤不重跑
+- 有 `ANTHROPIC_API_KEY` 时用 Claude；没有时自动进入**模拟回放模式**，不花钱也能完整演示
+
+**Telegram 推送**（可选）：Bot 1 原文快推；Bot 2 推 AI 打分后的高分消息（默认关闭）
+
+| 资讯流 | 失败与恢复 |
+|---|---|
+| ![资讯流](docs/screenshots/feed.png) | ![核查员失败，给出重试 / 跳过 / 取消](docs/screenshots/research-failure.png) |
+
+> 截图来自演示模式，所有币种、项目、消息都是虚构的。
+
+设计说明（信息架构、状态机、异常流程、交互取舍、迭代记录）见 [docs/ai-researcher-design.md](docs/ai-researcher-design.md)。
+
+## 架构
 
 ```
-推特 (X 官方 API) ────┐              ┌─► 资讯页面（实时推送到浏览器）
-新闻 RSS ─────────────┼─► 去重/存库 ─┼─► Bot 1 消息快推（Telegram，立刻，原文）
-交易所上币/下架公告 ──┘              └─► Claude 打分 ─► ≥阈值 ─► Bot 2 AI 分析（暂时关闭）
+推特 (X API) ──────┐                ┌─► 资讯页面（SSE 实时推送）
+交易所公告 ────────┼─► 去重 / 存库 ─┼─► Bot 1 消息快推（Telegram，原文）
+新闻 RSS ──────────┘   (SQLite)     ├─► AI 研究员：搜集 → 核查 → 分析 → 撰写 → 审批 → 推送
+                                    └─► AI 打分 ─► ≥ 阈值 ─► Bot 2（默认关闭）
 ```
 
-## 资讯页面
-
-浏览器打开 `http://服务器IP:8080`，输入 `.env` 里的 `WEB_PASSWORD`（用户名随便填）。
-
-- 新消息自动出现在最上面，不用刷新；正在往下看时不会把内容顶走，顶部会提示「↑ N 条新消息」
-- 顶部标签切换 全部 / 推特 / 交易所 / 新闻，数字是今天的条数
-- 搜索框：搜币种、关键词、账号，会查历史（默认保留 14 天）
-- 交易所公告自动标「上币 / 下架 / 合约」
-- 🔔 提醒：填关键词（如 `binance will list, upbit, hack, SOL`），命中的消息黄色高亮 + 响一声；交易所公告也可以响。设置存在你这台设备的浏览器里
-- 📡 数据源：每个源最后更新时间，出错的会标红并显示原因
-- 页面开着在后台标签时，标题会显示未读数 `(3) 资讯流`
-
-桌面通知（系统弹窗）需要 HTTPS，见文末「加 HTTPS」。声音提醒不需要。
-
-Bot 1 的消息长这样：
+- **后端**：Python 3.12 + asyncio，`httpx` 拉数据、`aiohttp` 提供网页和 SSE、SQLite（WAL）做去重和历史。每个数据源独立轮询，出错自动退避重试；推送路径永远不等 AI。
+- **AI 研究员**：`monitor/research/` 里是一个小型任务引擎，每个任务是一个状态机，每一步可重试、可跳过、可暂停等人。Claude 和模拟回放共用同一套接口，所以演示走的是真实代码路径。
+- **前端**：React + TypeScript + Vite（`web/`），构建产物放在 `monitor/static/`，只跑后端不需要 Node。
 
 ```
-🐦 @cz_binance · 6秒前 · 原文
-推文内容……
+monitor/
+  __main__.py       入口：启动数据源、分发流水线、网页、研究引擎
+  sources/          x_api.py / twitter.py / rss.py / exchanges.py，各自轮询
+  research/         engine.py（状态机 + 重试 + 审批）/ agents.py / demo.py（演示场景）
+  analyzer.py       AI 打分的提示词与结构化输出
+  store.py          SQLite 去重 + 历史 + 研究任务
+  web.py            HTTP 接口 + SSE + 密码保护
+  notifier.py       Telegram 推送格式
+  static/           前端构建产物（由 web/ 生成，不要手改）
+web/src/            前端源码：资讯流（components/）、AI 研究员（research/）、hooks
+config.yaml         账号、新闻源、阈值、研究员设置
 ```
 
-Bot 2 的消息长这样：
+## 快速开始
 
-```
-🚨 [9/10] 🟢 利多 · 上币 · 即时(分钟级)
-Binance 宣布上线 XXX 现货交易
-💰 XXX $0.0123 (+4.2% 24h)
-📊 币安现货上币通常带来短时大幅拉升……
-⚠️ 已在 Bybit 上线，部分预期可能已 price in
-📡 Binance 新币上线 · 8秒前
-「原文片段」
-查看原文
-```
+需要 [uv](https://docs.astral.sh/uv/)（Python 包管理器）。
 
-## AI 研究员（新）
-
-重要消息出现时，自动启动一个多步研究任务：**搜集员 → 核查员 → 分析师 → 主笔 → 审批闸门 → 推送员**。
-网页上点「AI 研究员」标签页，可以实时看到每个 agent 在做什么、为什么失败、什么时候需要你确认。
-
-- 交易所公告、命中关键词（hack、will list、ETF……）的消息会自动研究；资讯流里任意一条也可以点「🔬 研究」
-- 证据不足、或者优先级 P0 的推送，会停下来等你确认（可以改简报，确认后 5 秒内可撤销）；10 分钟没人管就按「不推送」处理
-- 限流、超时会自动重试，每次重试都显示在时间线上；不可重试的失败会告诉你原因和可以做什么（重试 / 跳过 / 取消）
-- 有 `ANTHROPIC_API_KEY` 时用 Claude（默认 claude-opus-5-5）；没有时自动用**模拟回放模式**，不花钱也能完整演示
-
-**不需要任何 key 的演示：**
+**零配置演示**（不连真实数据源，不需要任何 key，使用单独的 `data/demo.db`）：
 
 ```bash
-uv run python -m monitor --demo     # 打开 http://localhost:8080/#/research
+uv sync
+uv run python -m monitor --demo
+# 打开 http://localhost:8080/#/research
 ```
 
-演示模式不连真实数据源、使用单独的数据库（data/demo.db），启动后自动播放四个场景：上币公告（等你确认）、宏观数据（被限流后自动恢复）、
-被盗传闻（证据冲突 → 你选重新核查）、核查故障（认证失败 → 你选重试或跳过）。右上角「▶ 演示」可以随时再跑一遍。
+启动后会自动播放四个场景：上币公告（等你确认）、宏观数据（被限流后自动恢复）、被盗传闻（证据冲突，你选择重新核查）、核查故障（认证失败，你选择重试或跳过）。右上角「▶ 演示」可以重放。
 
-设置在 `config.yaml` 的 `research:` 段；设计说明（信息架构、状态机、异常流程、交互取舍、迭代记录）见 [docs/ai-researcher-design.md](docs/ai-researcher-design.md)。
+**接真实数据：**
 
-## 数据源
+```bash
+cp .env.example .env   # 填 X_BEARER_TOKEN 等，见下方「配置」
+uv run python -m monitor
+# 8080 被占用时：WEB_PORT=8765 uv run python -m monitor
+```
 
-| 类型 | 来源 | 频率 | 费用 |
-|---|---|---|---|
-| 推特 | `config.yaml` 里的账号列表（默认 23 个：交易所官方、CZ、马斯克、特朗普、快讯号、链上/安全号） | 30 秒 | X API 按量 |
-| 交易所 | Binance 新币上线 + 下架、OKX、Bybit 公告 | 15 秒 | 免费 |
-| 加密新闻 | CoinDesk、Cointelegraph、The Block、Decrypt、PANews（中文） | 60 秒 | 免费 |
-| 宏观/监管 | 美联储新闻稿、SEC 新闻稿 | 120 秒 | 免费 |
+## 配置
 
-账号、关键词搜索、RSS 都在 `config.yaml` 里增删，账号后面的 `note` 会告诉 AI 这个号的分量。
+密钥放 `.env`（已被 `.gitignore` 忽略，不会提交），其余设置放 `config.yaml`。
 
-## AI 分析做什么（暂时关闭）
+| 环境变量 | 用途 | 必填 |
+|---|---|---|
+| `WEB_PASSWORD` | 网页访问密码（浏览器弹窗，用户名随意） | 部署到服务器时必填 |
+| `X_BEARER_TOKEN` | X 官方 API；也可填 `X_API_KEY` + `X_API_SECRET` | 要看推特时 |
+| `ANTHROPIC_API_KEY` | AI 研究员 / AI 打分用 Claude；不填则用模拟回放 | 否 |
+| `TELEGRAM_RAW_BOT_TOKEN` / `_CHAT_ID` | Bot 1 消息快推 | 否 |
+| `TELEGRAM_AI_BOT_TOKEN` / `_CHAT_ID` | Bot 2 AI 分析 | 否 |
+| `CLAUDE_MODEL` / `RESEARCH_MODE` | 覆盖模型、研究模式（auto / claude / mock） | 否 |
 
-开启方法：`config.yaml` 里 `analysis.enabled: true`，`.env` 填 `ANTHROPIC_API_KEY`，然后重启。
+完整说明见 [.env.example](.env.example)。
 
-每条消息输出：分数 0-10、利多/利空、类别（上币/黑客/监管/宏观…）、影响的币种、时效（分钟/小时/天）、一句话标题、影响逻辑、风险点（是否传闻、是否已 price in）。
-它还会对照最近 6 小时已推送的事件判断「是不是同一件事」，避免 5 家媒体报同一条新闻时刷屏。
+`config.yaml` 里可以调：监控的推特账号和搜索词、RSS 源、轮询间隔、AI 研究员的自动触发条件（类型、关键词、每小时上限）、审批规则（置信度阈值、哪些优先级必须人工确认、超时时间、撤销窗口）。
 
-AI 只做信息分析，不替你下单，也不构成投资建议。
+数据源默认值：
 
-## 部署到云服务器
+| 类型 | 来源 | 频率 |
+|---|---|---|
+| 推特 | `config.yaml` 里的账号列表（交易所官方、快讯号、链上/安全号等） | 30 秒 |
+| 交易所 | Binance 新币上线 + 下架、OKX、Bybit 公告 | 15 秒 |
+| 加密新闻 | CoinDesk、Cointelegraph、The Block、Decrypt、PANews | 60 秒 |
+| 宏观/监管 | 美联储、SEC 新闻稿 | 120 秒 |
+
+## 前端开发
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173 ，/api 自动转发到 8080 的后端
+npm run build      # 产物写进 ../monitor/static
+```
+
+后端不在 8080 时：`MONITOR_BACKEND=http://localhost:8765 npm run dev`。
+
+## 部署到云服务器（Docker）
 
 **服务器选址：新加坡 / 东京 / 香港。** 不要用中国大陆（推特、Telegram、Claude 都访问不了），也尽量避开美国（Bybit 接口拒绝美国 IP，OKX 在美国只返回美区公告）。1 核 1G 的 VPS 就够。
 
@@ -143,15 +175,6 @@ docker compose down             # 停止
 
 日志里每条分析都会打印一行 `[分数/10] 来源 | 标题`，可以用来观察打分是否合理、调整阈值。
 
-## 本地运行（可选）
-
-```bash
-uv sync
-cp .env.example .env   # 填 key；不填 Telegram 就只有网页
-uv run python -m monitor
-# 打开 http://localhost:8080 （8080 被占用就用 WEB_PORT=8765 uv run python -m monitor）
-```
-
 ## 成本估算（粗略，取决于消息量）
 
 | 项目 | 默认配置下大约 | 怎么调 |
@@ -173,40 +196,11 @@ uv run python -m monitor
 - `twitter.searches`：用 X API v2 搜索语法加关键词监控，例如 `'"will list" (binance OR upbit) -is:reply'`。单条查询最长 512 个字符，账号分组时会自动拆开。
 - `twitter.exclude_replies`：默认不看回复。CZ、马斯克有时在回复里放消息，想要可以改成 `false`（量会变大）。
 
-## 目录结构
+## 已知限制
 
-```
-monitor/
-  __main__.py       入口：启动所有数据源 + 分析流水线
-  sources/          twitter.py / rss.py / exchanges.py，每个源独立轮询，出错自动退避重试
-  analyzer.py       Claude 提示词 + 结构化 JSON 输出
-  market.py         OKX 现货价格快照
-  notifier.py       Telegram 推送格式
-  store.py          SQLite 去重 + 消息历史 + 分析记录
-  web.py            资讯页面后端（历史接口 + 实时推送 + 密码）
-  static/           资讯页面的构建产物（由 web/ 生成，不要手改）
-web/                资讯页面源码（React + TypeScript + Vite），见 web/README.md
-config.yaml         账号、新闻源、阈值
-```
-
-## 改资讯页面（前端开发）
-
-页面源码在 `web/`，用 React 写。构建产物已经放在 `monitor/static/` 里，所以**只跑后端不需要装 Node**；改页面时才需要：
-
-```bash
-cd web
-npm install
-npm run dev        # 打开 http://localhost:5173 ，改代码立即生效；/api 自动转发给 8080 的后端
-npm run build      # 改完后构建，产物写进 ../monitor/static
-```
-
-后端不在 8080 时：`MONITOR_BACKEND=http://localhost:8765 npm run dev`。Docker 部署会在镜像里自动构建前端，不用手动 build。
-
-## 已知限制 / 后续可以加的
-
-- 推特是轮询（默认 30 秒延迟以内）。要秒级可以换 X API 的 filtered stream（`/2/tweets/search/stream`），需要套餐支持。
-- 律动 BlockBeats、金色财经快讯、Upbit 公告的接口在测试环境连不上，没有默认加入；在亚洲服务器上可以再试。
-- 下一步可以加：Telegram 指令（/mute、调阈值）、每日复盘（推送过的消息之后币价涨跌了多少，用来校准打分）、每日复盘。
+- 推特是轮询（30 秒内延迟）。要秒级可以换 X API 的 filtered stream，需要套餐支持。
+- 律动 BlockBeats、金色财经、Upbit 公告的接口在部分网络环境连不上，没有默认加入。
+- AI 只做信息整理和分析，不替你下单，也不构成投资建议。
 
 ## 加 HTTPS（可选）
 
@@ -221,3 +215,7 @@ systemctl restart caddy
 ```
 
 域名的 A 记录指向服务器 IP，放行 80/443 端口，然后用 `https://news.你的域名.com` 访问。
+
+## License
+
+[MIT](LICENSE)
