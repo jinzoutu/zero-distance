@@ -6,14 +6,17 @@ export const PAGE_SIZE = 50;
 export async function fetchItems(
   opts: { kind: Kind | ''; q: string; before: number | null },
   signal?: AbortSignal,
-): Promise<Item[]> {
+): Promise<{ items: Item[]; today: Partial<Record<Kind, number>> }> {
   const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
   if (opts.kind) params.set('kind', opts.kind);
   if (opts.q) params.set('q', opts.q);
   if (opts.before) params.set('before', String(opts.before));
   const r = await fetch('/api/items?' + params, { signal });
   if (!r.ok) throw new Error(`服务器返回 ${r.status}`);
-  return r.json();
+  // 后端把列表和「今天各类型条数」放在同一次数据库读取里返回，
+  // 这样标签上的数字和下面的列表一定对得上（不会出现「新闻 5」但列表里有 6 条）。
+  const data = await r.json();
+  return Array.isArray(data) ? { items: data, today: {} } : data;
 }
 
 export async function fetchStatus(): Promise<Status> {

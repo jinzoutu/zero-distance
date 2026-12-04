@@ -60,6 +60,7 @@ export function useFeed(kind: Kind | '', q: string, feedRef: RefObject<HTMLEleme
   const stateRef = useLatest(state);
   const abortRef = useRef<AbortController | null>(null);
   const [unseenAbove, setUnseenAbove] = useState(0);
+  const [today, setToday] = useState<Partial<Record<Kind, number>> | null>(null);
 
   const load = useCallback(
     async (reset: boolean) => {
@@ -76,8 +77,11 @@ export function useFeed(kind: Kind | '', q: string, feedRef: RefObject<HTMLEleme
         setUnseenAbove(0);
       } else dispatch({ type: 'loadStart' });
       try {
-        const rows = await fetchItems({ kind, q, before }, ac.signal);
-        if (!ac.signal.aborted) dispatch({ type: 'loaded', rows });
+        const res = await fetchItems({ kind, q, before }, ac.signal);
+        if (!ac.signal.aborted) {
+          dispatch({ type: 'loaded', rows: res.items });
+          setToday(res.today);
+        }
       } catch (e) {
         if (!ac.signal.aborted) dispatch({ type: 'failed', error: e instanceof Error ? e.message : String(e) });
       } finally {
@@ -152,5 +156,5 @@ export function useFeed(kind: Kind | '', q: string, feedRef: RefObject<HTMLEleme
     return () => window.removeEventListener('scroll', onScroll);
   }, [unseenAbove]);
 
-  return { ...state, load, insertLive, unseenAbove, clearUnseen: () => setUnseenAbove(0) };
+  return { ...state, today, load, insertLive, unseenAbove, clearUnseen: () => setUnseenAbove(0) };
 }

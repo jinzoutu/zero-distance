@@ -208,7 +208,7 @@ async def main_async(args: argparse.Namespace) -> None:
         webserver = None
         if wcfg.get("enabled", True):
             webserver = WebServer(store, sources, wcfg.get("host", "0.0.0.0"), int(os.environ.get("WEB_PORT") or wcfg.get("port", 8080)),
-                                  os.environ.get("WEB_PASSWORD"))
+                                  os.environ.get("WEB_PASSWORD"), analysis=analyzer is not None)
         pipeline = Pipeline(cfg, store, analyzer, Market(http), raw_tg, ai_tg, webserver, research)
         inbox: asyncio.Queue[Item] = asyncio.Queue()
 

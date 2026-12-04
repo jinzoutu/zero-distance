@@ -49,6 +49,10 @@ export function FeedView({ nav, research, navigate, toast }: Props) {
   useEffect(() => {
     if (status) setToday(status.today || {});
   }, [status]);
+  // 每次加载列表时后端顺带返回的计数更新、而且和列表是同一份快照，优先用它
+  useEffect(() => {
+    if (feed.today) setToday(feed.today);
+  }, [feed.today]);
 
   // ---- 后台标签页的未读数：(3) 资讯流 ----
   const unreadRef = useRef(0);

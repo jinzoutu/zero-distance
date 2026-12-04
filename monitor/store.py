@@ -130,6 +130,13 @@ class Store:
         rows = self.db.execute("SELECT kind, COUNT(*) FROM items WHERE published >= ? GROUP BY kind", (ts,)).fetchall()
         return {k: n for k, n in rows}
 
+    def count_ai_since(self, ts: float, min_score: int = 6) -> int:
+        """Stored analyses only. Analysis stays off, so this is zero unless rows already exist."""
+        row = self.db.execute(
+            "SELECT COUNT(*) FROM analyses WHERE ts >= ? AND score >= ?", (ts, min_score)
+        ).fetchone()
+        return int(row[0] or 0)
+
     # -- AI 研究员 ---------------------------------------------------------------
     def search_related(self, terms: list[str], around: float, window: float, exclude: str = "",
                        limit: int = 10) -> list[dict]:
